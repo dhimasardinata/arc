@@ -40,6 +40,17 @@ The firmware prints grouped `arc-bench` rows with an explicit `surface` column:
 - `arduino` for optional Arduino-ESP32 component lanes when the local checkout is available.
 - `std` for standard C/C++ baselines that are valid on the target.
 
+## Realtime Control on ESP32-S3
+
+The firmware runs a 512-tick, 1 kHz control workload on Core 1 with Core 0 quiet, then repeats it while Core 0 sweeps an 8 KiB buffer. The report includes the number of load sweeps. This models shared-memory contention. A network-load result needs a separate workload and fixture.
+
+- **Release lateness** measures actual start minus scheduled release.
+- **Period jitter** measures the interval between consecutive starts minus 1 ms.
+- **Execution** measures elapsed cycles from actual start to the end of the instrumented control tick.
+- **Deadline slack** measures the next scheduled release minus completion. Negative slack counts as a miss, including a miss caused by a late start.
+
+For a timing comparison, use the same board, CPU frequency, compiler, and workload. Report both load conditions and use worst observed lateness, execution time, and deadline misses alongside code size and static memory. Treat observed extrema as measured results for those runs.
+
 ## Competitive Scope
 
 The benchmark should compare real, like-for-like work:

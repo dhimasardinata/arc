@@ -12,6 +12,13 @@ policy. Core 1 paths use `arc::Spsc`, `arc::Mpsc`, `arc::Fanin`, `arc::SeqReg`,
 and `arc::Rcu` so the handoff shape is visible in the type and the hot loop can
 bound the work it performs.
 
+For a concurrent latest-value handoff, `SeqReg` gives the reader a checked
+copy. It publishes a generation after the inactive slot is complete. A
+preempted writer leaves the current snapshot readable. Readers with a
+deadline should use `try_read()` and retain their last good value on contention.
+`Rcu::read()` returns a reference to reusable storage. Its callers must
+supply a lifetime or quiescence guarantee before the producer recycles a slot.
+
 ## Cache-Line Padding Is Intentional
 
 `arc::Mpsc` pads cells to `arc::cache_line` so producers and the consumer do not

@@ -1,6 +1,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <span>
@@ -28,6 +29,7 @@
 #include "arc/spsc.hpp"
 #include "arc/store.hpp"
 #include "arc/stream.hpp"
+#include "arc/task.hpp"
 #include "arc/temp.hpp"
 #include "arc/text.hpp"
 #include "arc/time.hpp"
@@ -766,7 +768,7 @@ void bench_usage()
     static arc::Fanin<ControlEvent, 16, 3> events;
     static std::array<int, 32> samples{};
     static std::array<int, 32> work{};
-    static arc::dsp::Fir<int, 8>::State filter{};
+    arc::dsp::Fir<int, 8>::State filter{};
     constexpr arc::dsp::Fir<int, 8>::Coeffs taps{1, -1, 2, -2, 3, -3, 4, -4};
     std::uint64_t control_sum{};
 
@@ -862,38 +864,34 @@ void bench_usage()
     sink += stream.pos + stream.checksum;
 }
 
-void bench_realtime()
+struct RealtimeStats {
+    arc::CycleStats body{};
+    arc::CycleStats spsc{};
+    arc::CycleStats seqreg{};
+    arc::CycleStats log{};
+    arc::PeriodicStats timing{};
+    std::uint64_t checksum{};
+};
+
+void bench_realtime(RealtimeStats& stats)
 {
     static std::array<int, 32> samples{};
     static std::array<int, 32> work{};
-    static arc::dsp::Fir<int, 8>::State filter{};
+    arc::dsp::Fir<int, 8>::State filter{};
     constexpr arc::dsp::Fir<int, 8>::Coeffs taps{1, -1, 2, -2, 3, -3, 4, -4};
     static arc::SeqReg<ControlSnapshot> snapshot;
     static arc::Spsc<ControlEvent, 16> queue;
     static arc::LogLane<64> log;
 
-    arc::CycleStats body{};
-    arc::CycleStats spsc{};
-    arc::CycleStats seqreg{};
-    arc::CycleStats log_push{};
-    arc::JitterStats period{};
-    arc::DeadlineStats deadline{};
-    std::uint64_t control_sum{};
-
     const auto target = arc::Clock::cycles(1000U, arc::Clock::default_mhz());
     auto next = static_cast<esp_cpu_cycle_count_t>(arc::Clock::tick() + target);
 
     for (std::uint32_t tick = 0; tick < realtime_rounds; ++tick) {
-        while (static_cast<std::int32_t>(arc::Clock::tick() - next) < 0) {
+        while (arc::seq_before(arc::Clock::tick(), next)) {
             arc::pause();
         }
 
-        const auto arrived = arc::Clock::tick();
-        period.add(static_cast<std::int32_t>(arrived - next));
-        next = static_cast<esp_cpu_cycle_count_t>(next + target);
-
-        const auto tick_mark = arc::Probe::now();
-        const auto body_mark = arc::Probe::now();
+        const auto started = arc::Clock::tick();
         for (std::size_t i = 0; i < samples.size(); ++i) {
             samples[i] = static_cast<int>((tick + i) & 31U) - 16;
         }
@@ -902,7 +900,7 @@ void bench_realtime()
         arc::dsp::mac(work.data(), samples.data(), -1, work.size());
         const auto peak = arc::dsp::peak(work.data(), work.size());
         const auto effort = arc::dsp::Fir<int, 8>::step(filter, taps, peak);
-        body.add(body_mark.lap());
+        const auto body_time = arc::Clock::tick() - started;
 
         const auto seq_mark = arc::Probe::now();
         snapshot.write_unmasked(ControlSnapshot{
@@ -912,38 +910,110 @@ void bench_realtime()
             .flags = tick & 0x0fU,
         });
         const auto latest = snapshot.read();
-        seqreg.add(seq_mark.lap());
-        configASSERT(latest.tick == tick);
-
+        const auto seq_time = seq_mark.lap();
         const auto q_mark = arc::Probe::now();
-        configASSERT(queue.try_push(ControlEvent{
+        const bool queued = queue.try_push(ControlEvent{
             .code = 7U,
             .value = static_cast<std::uint16_t>(peak),
             .tick = tick,
-        }));
+        });
         ControlEvent event{};
-        configASSERT(queue.try_pop(event));
-        spsc.add(q_mark.lap());
+        const bool dequeued = queue.try_pop(event);
+        const auto queue_time = q_mark.lap();
 
         const auto log_mark = arc::Probe::now();
-        configASSERT(log.push(arc::log_id("bench.control.tick"), tick, static_cast<std::uint32_t>(effort)));
+        constexpr auto event_id = arc::log_id("bench.control.tick");
+        const bool written = log.push(event_id, tick, static_cast<std::uint32_t>(effort));
         arc::LogEvent logged{};
-        configASSERT(log.pop(logged));
-        log_push.add(log_mark.lap());
+        const bool drained = log.pop(logged);
+        const auto log_time = log_mark.lap();
 
-        control_sum += static_cast<std::uint64_t>(latest.flags);
-        control_sum += static_cast<std::uint64_t>(event.value);
-        control_sum += logged.payload;
-        deadline.add(tick_mark.lap(), target);
+        const auto finished = arc::Clock::tick();
+        stats.timing.add(next, started, finished, target);
+        next += target;
+        if (!(queued && dequeued && written && drained) ||
+            latest.tick != tick || event.tick != tick || logged.id != event_id || logged.payload != tick) {
+            ESP_LOGE(tag, "control tick %u failed its handoff checks", static_cast<unsigned>(tick));
+            std::abort();
+        }
+        stats.body.add(body_time);
+        stats.seqreg.add(seq_time);
+        stats.spsc.add(queue_time);
+        stats.log.add(log_time);
+        stats.checksum += static_cast<std::uint64_t>(latest.flags) + event.value + logged.payload;
+    }
+}
+
+void print_realtime(const char* name, const RealtimeStats& stats)
+{
+    realtime_section(name);
+    print_cycles("rt body latency", stats.body);
+    print_cycles("rt spsc handoff", stats.spsc);
+    print_cycles("rt seqreg snapshot", stats.seqreg);
+    print_cycles("rt loglane event", stats.log);
+    print_cycles("rt 1khz tick execution", stats.timing.execution);
+    print_jitter("rt 1khz release lateness", stats.timing.release);
+    print_jitter("rt 1khz period jitter", stats.timing.period);
+    print_deadline("rt 1khz deadline slack", stats.timing.deadline);
+    sink += stats.checksum;
+}
+
+#if !CONFIG_FREERTOS_UNICORE
+struct RealtimeRun {
+    TaskHandle_t reporter{};
+    RealtimeStats quiet{};
+    RealtimeStats loaded{};
+};
+
+void realtime_task(void* arg)
+{
+    auto& run = *static_cast<RealtimeRun*>(arg);
+    bench_realtime(run.quiet);
+    xTaskNotifyGive(run.reporter);
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    bench_realtime(run.loaded);
+    xTaskNotifyGive(run.reporter);
+    vTaskDelete(nullptr);
+}
+#endif
+
+void run_realtime()
+{
+    if constexpr (arc::dfs_possible()) {
+        ESP_LOGW(tag, "realtime probes skipped: cycle accounting requires a fixed CPU frequency");
+        return;
     }
 
-    sink += control_sum;
-    print_cycles("rt body latency", body);
-    print_cycles("rt spsc handoff", spsc);
-    print_cycles("rt seqreg snapshot", seqreg);
-    print_cycles("rt loglane event", log_push);
-    print_jitter("rt 1khz period jitter", period);
-    print_deadline("rt 1khz budget slack", deadline);
+#if CONFIG_FREERTOS_UNICORE
+    RealtimeStats stats{};
+    bench_realtime(stats);
+    print_realtime("realtime control (single core)", stats);
+#else
+    static arc::TaskMem<4096> memory{};
+    static RealtimeRun run{};
+    static volatile std::uint32_t load[2048]{};
+    run.reporter = xTaskGetCurrentTaskHandle();
+    const auto worker = arc::spawn(
+        &realtime_task, "arc-rt-bench", &run, 1U, arc::Core::core1, memory);
+    ESP_ERROR_CHECK(worker == nullptr ? ESP_ERR_NO_MEM : ESP_OK);
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+    // The default main task runs on Core 0. A one-tick wait between sweeps
+    // lets the idle task and system services run during the loaded phase.
+    std::uint32_t sweeps{};
+    xTaskNotifyGive(worker);
+    do {
+        ++sweeps;
+        for (auto& value : load) {
+            value = value * 1664525U + sweeps;
+        }
+    } while (ulTaskNotifyTake(pdTRUE, 1U) == 0U);
+
+    print_realtime("realtime control on Core 1 (quiet Core 0)", run.quiet);
+    print_realtime("realtime control on Core 1 (loaded Core 0)", run.loaded);
+    ESP_LOGI(tag, "Core 0 load: %u sweeps of %u bytes", static_cast<unsigned>(sweeps),
+             static_cast<unsigned>(sizeof(load)));
+#endif
 }
 
 void bench_dsp()
@@ -1575,8 +1645,7 @@ void run()
     bench_usage();
     stack_mark("after usage mixes");
 
-    realtime_section("realtime control no-fixture");
-    bench_realtime();
+    run_realtime();
     stack_mark("after realtime control");
 
     section("dsp and memory");

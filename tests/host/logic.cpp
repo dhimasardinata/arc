@@ -6474,6 +6474,22 @@ void test_probe_stats()
     deadline.clear();
     expect(deadline.samples == 0U && deadline.overruns == 0U, "DeadlineStats clear");
 
+    arc::PeriodicStats timing{};
+    constexpr auto release = UINT32_MAX - 100U;
+    timing.add(release, release + 850U, release + 1050U, 1000U);
+    expect(timing.period.samples == 0U && timing.release.max == 850 && timing.execution.avg() == 200U,
+           "PeriodicStats separates first release offset and execution across counter wrap");
+    expect(timing.deadline.overruns == 1U && timing.deadline.min_slack == -50,
+           "PeriodicStats counts wake-up delay against the deadline");
+    timing.add(release + 1000U, release + 1850U, release + 2000U, 1000U);
+    expect(timing.period.samples == 1U && timing.period.max_abs() == 0U,
+           "PeriodicStats distinguishes constant release delay from period jitter");
+    expect(timing.deadline.overruns == 1U && timing.deadline.max_slack == 0,
+           "PeriodicStats treats completion at the deadline as on time");
+    timing.add(release + 2000U, release + 2750U, release + 2900U, 1000U);
+    expect(timing.period.min == -100 && timing.deadline.max_slack == 100,
+           "PeriodicStats captures shorter start intervals and positive slack");
+
     arc::StallStats stalls{};
     stalls.add(100U, 90U, 10U);
     stalls.add(125U, 90U, 10U);
@@ -6504,6 +6520,12 @@ void test_seqreg()
         std::uint64_t total;
     };
 
+    using Partial = std::array<std::uint8_t, 7>;
+    arc::SeqReg<Partial> partial;
+    const Partial expected{1U, 2U, 3U, 4U, 5U, 6U, 7U};
+    partial.write_unmasked(expected);
+    expect(partial.read() == expected, "SeqReg preserves an unaligned payload with a partial word");
+
     arc::SeqReg<Snapshot> reg;
     reg.write_unmasked(Snapshot{
         .seq = 0U,
@@ -6511,8 +6533,12 @@ void test_seqreg()
         .total = 0U,
     });
     std::atomic<bool> running{true};
+    std::atomic<unsigned> readers{};
 
     std::thread writer([&]() {
+        while (readers.load(std::memory_order_acquire) != 2U) {
+            std::this_thread::yield();
+        }
         for (std::uint32_t seq = 1; seq <= 20000U; ++seq) {
             reg.write_unmasked(Snapshot{
                 .seq = seq,
@@ -6523,21 +6549,29 @@ void test_seqreg()
         running.store(false, std::memory_order_release);
     });
 
-    std::uint32_t last{};
-    Snapshot snap{};
-    while (running.load(std::memory_order_acquire)) {
-        if (!reg.try_read(snap)) {
-            std::this_thread::yield();
-            continue;
+    const auto reader = [&]() {
+        std::uint32_t last{};
+        Snapshot snap = reg.read();
+        readers.fetch_add(1U, std::memory_order_release);
+        while (running.load(std::memory_order_acquire)) {
+            const auto previous = snap;
+            if (!reg.try_read(snap)) {
+                expect(snap.seq == previous.seq && snap.inv == previous.inv && snap.total == previous.total,
+                       "SeqReg retains the last accepted snapshot when validation fails");
+                std::this_thread::yield();
+                continue;
+            }
+
+            expect(snap.inv == ~snap.seq, "SeqReg snapshot inverse");
+            expect(snap.total == static_cast<std::uint64_t>(snap.seq) * 3U, "SeqReg snapshot total");
+            expect(snap.seq >= last, "SeqReg monotonic snapshot");
+            last = snap.seq;
         }
-
-        expect(snap.inv == ~snap.seq, "SeqReg snapshot inverse");
-        expect(snap.total == static_cast<std::uint64_t>(snap.seq) * 3U, "SeqReg snapshot total");
-        expect(snap.seq >= last, "SeqReg monotonic snapshot");
-        last = snap.seq;
-    }
-
+    };
+    std::thread second(reader);
+    reader();
     writer.join();
+    second.join();
 
     const auto final = reg.read();
     expect(final.seq == 20000U, "SeqReg final sequence");

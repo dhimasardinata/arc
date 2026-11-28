@@ -220,6 +220,33 @@ private:
     }
 };
 
+// Use timestamps from the same fixed-rate cycle counter. Signed offsets
+// must fit in half of its range, and completion must follow release.
+struct PeriodicStats {
+    JitterStats release{};
+    JitterStats period{};
+    CycleStats execution{};
+    DeadlineStats deadline{};
+
+    IRAM_ATTR [[gnu::always_inline]] inline void add(
+        const esp_cpu_cycle_count_t scheduled,
+        const esp_cpu_cycle_count_t started,
+        const esp_cpu_cycle_count_t finished,
+        const esp_cpu_cycle_count_t interval) noexcept
+    {
+        if (release.samples != 0U) {
+            period.add(static_cast<std::int32_t>(started - previous_ - interval));
+        }
+        previous_ = started;
+        release.add(static_cast<std::int32_t>(started - scheduled));
+        execution.add(finished - started);
+        deadline.add(finished - scheduled, interval);
+    }
+
+private:
+    esp_cpu_cycle_count_t previous_{};
+};
+
 struct StallStats {
     std::uint32_t samples{};
     std::uint32_t stalls{};

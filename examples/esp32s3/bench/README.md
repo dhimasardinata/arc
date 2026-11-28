@@ -17,8 +17,8 @@ It measures runtime on the target using the Xtensa cycle counter and prints cycl
 - no-fixture realtime control probes:
   - control body latency for a DSP/FIR tick
   - `Spsc`, `SeqReg`, and `LogLane` handoff latency
-  - 1 kHz period jitter measured against the Xtensa cycle counter
-  - 1 kHz budget slack and missed-deadline count for the full synthetic control tick
+  - 1 kHz release lateness, period jitter, and control-tick execution time
+  - schedule-relative deadline slack and miss count on Core 1 with Core 0 quiet and under synthetic memory load
 - DSP dot/scale/mac/FIR/peak, SOS cascade, and fixed state-space kernels
 - standard `memcpy` and Arc async-DMA copy on the same 256-byte payload
 - hardware RNG
