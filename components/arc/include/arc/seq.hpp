@@ -27,6 +27,8 @@ namespace arc {
     return !seq_before(value, target);
 }
 
+// Writers must be serialized. Readers validate a copy against the publication
+// sequence, which must not wrap completely during a single read attempt.
 template <typename T>
 struct alignas(cache_line) SeqReg {
     static_assert(sizeof(T) > sizeof(std::uint32_t), "prefer arc::Reg<T> for one-word payloads");
@@ -44,12 +46,17 @@ struct alignas(cache_line) SeqReg {
     void write_unmasked(const T& value) noexcept
     {
         const auto seq = __atomic_load_n(&seq_, __ATOMIC_RELAXED);
-        const auto next = seq + 2U;
-        const auto slot = index(next);
-        __atomic_store_n(&seq_, seq + 1U, __ATOMIC_RELEASE);
-        sync_fence();
-        store_slot(slots_[slot], value);
+        const auto next = seq + 1U;
+        Words words{};
+        std::memcpy(words.data(), &value, sizeof(T));
+
+        // A reader that sees a reused slot's new words must also see
+        // the intervening publication when it validates its sequence.
         release_fence();
+        auto& slot = slots_[index(next)];
+        for (std::size_t i = 0; i < count; ++i) {
+            __atomic_store_n(&slot.words[i], words[i], __ATOMIC_RELAXED);
+        }
         __atomic_store_n(&seq_, next, __ATOMIC_RELEASE);
     }
 
@@ -62,37 +69,38 @@ struct alignas(cache_line) SeqReg {
         return value;
     }
 
+    // Preserve the caller's last accepted value on contention.
     [[nodiscard]] IRAM_ATTR [[gnu::always_inline]] bool try_read(T& value) const noexcept
     {
         const auto head = __atomic_load_n(&seq_, __ATOMIC_ACQUIRE);
-        if ((head & 1U) != 0U) {
-            return false;
+        const auto& slot = slots_[index(head)];
+        Words words;
+        for (std::size_t i = 0; i < count; ++i) {
+            words[i] = __atomic_load_n(&slot.words[i], __ATOMIC_RELAXED);
         }
-
-        load_slot(slots_[index(head)], value);
         acquire_fence();
 
-        return head == __atomic_load_n(&seq_, __ATOMIC_ACQUIRE);
+        if (head != __atomic_load_n(&seq_, __ATOMIC_RELAXED)) {
+            return false;
+        }
+        std::memcpy(static_cast<void*>(&value), words.data(), sizeof(T));
+        return true;
     }
 
 private:
-    struct alignas(alignof(T) > 4U ? alignof(T) : 4U) Slot {
-        std::array<std::uint8_t, sizeof(T)> bytes{};
+    using Word = std::conditional_t<__atomic_always_lock_free(sizeof(std::uint64_t), nullptr),
+                                    std::uint64_t,
+                                    std::uint32_t>;
+    static constexpr std::size_t count = 1U + (sizeof(T) - 1U) / sizeof(Word);
+    using Words = std::array<Word, count>;
+
+    struct alignas(alignof(T) > alignof(Word) ? alignof(T) : alignof(Word)) Slot {
+        Words words{};
     };
 
     [[nodiscard]] static constexpr std::size_t index(const std::uint32_t seq) noexcept
     {
-        return (seq >> 1U) & 1U;
-    }
-
-    static void store_slot(Slot& slot, const T& value) noexcept
-    {
-        std::memcpy(slot.bytes.data(), &value, sizeof(T));
-    }
-
-    static void load_slot(const Slot& slot, T& value) noexcept
-    {
-        std::memcpy(&value, slot.bytes.data(), sizeof(T));
+        return seq & 1U;
     }
 
     alignas(4) std::uint32_t seq_{0};
