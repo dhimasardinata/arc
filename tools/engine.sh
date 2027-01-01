@@ -98,6 +98,7 @@ TEXT
         echo "$OUT/lab_test"
         echo "$OUT/room"
         echo "$OUT/motor_board"
+        echo "python3 tools/engine-docs.py $OUT/arc-sim"
         if command -v python3 >/dev/null 2>&1; then
             echo "ARC_LIBRARY=$OUT/libarc.so python3 engine/python/test_arclab.py"
         fi

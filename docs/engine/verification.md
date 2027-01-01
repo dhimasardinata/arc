@@ -1,0 +1,44 @@
+# Verification
+
+```sh
+tools/engine.sh test        # unit to equivalence, all examples, Python (15 s)
+tools/engine.sh sanitize    # the same under ASan, UBSan and bounds checks (35 s)
+tools/engine.sh cross       # g++, clang with AVX2/FMA, WebAssembly: same digests
+tools/engine.sh verify      # determinism and solver checks of each scenario (20 s)
+tools/engine.sh lab && tools/engine.sh browser   # the page, in Chromium (30 s)
+```
+
+Times are from four cores at 2.3 GHz. A CI workflow for all
+of them is ready in `engine/ci/engine.yml` but not active: it needs the
+maintainer's approval, see `engine/CONTINUE.md`.
+
+## What is checked
+
+| Property | How | Kind |
+| --- | --- | --- |
+| Elementary functions | 1 ulp (`tanh` 4) against glibc over their range | differential |
+| Event queue | each of five structures pops the same order | differential |
+| Solvers | error falls with the expected order; decay, oscillator and crossing times against exact answers | convergence, analytic |
+| Conservation | energy and mass balances of closed systems | physical |
+| Order | reference queue by linear search; one event per element | differential |
+| Observation | digest with and without trace, pausing at random instants | metamorphic |
+| Snapshots | rewind and continue; restore into a fresh world | metamorphic |
+| Links | arrivals, losses and retries against formula and count | statistical, invariant |
+| Units | 27 refused programs must name the mistake | negative |
+| Damage | 3,000 mutated scenarios, 3,000 mutated snapshots | fuzz |
+| Limits | every bound stops with a message | resource exhaustion |
+| Platforms | stored digests of five scenarios on three toolchains | golden |
+| Page | nine flows, including replaying a browser branch natively | end to end |
+| Documents | every scenario block on these pages runs | documentation |
+
+## Evidence levels
+
+| Level | Applies to |
+| --- | --- |
+| Proven | nothing. There is no formal proof of any part. |
+| Verified by test | everything in the table above, on x86-64 Linux and wasm32 in Chromium |
+| Simulated only | all results of the example scenarios |
+| Assumed | that ARM and other browsers match; that `-ffp-contract=off` is honoured |
+
+Green tests show agreement with *these* references. They do not show that a
+model describes your hardware: compare a scenario with measurements first.

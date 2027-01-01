@@ -584,6 +584,20 @@ void test_errors()
     Program big{};
     big.syntax.limits.slots = 1000U;
     check(!compile(big, "part P { var x = 0 }\nuse p[2000] = P()"), "slot limit");
+    // Each limit refuses with a message instead of growing without bound.
+    const auto refuses = [](const std::string& source, const char* want, const auto& tune) {
+        Program p{};
+        tune(p.syntax.limits);
+        const bool good = compile(p, view(source));
+        check(!good && text(p.syntax.fault.text).find(want) != std::string::npos, std::string(want) + ": " + text(p.syntax.fault.text));
+    };
+    const auto none_ = [](Limits&) {};
+    refuses(std::string((1U << 20U) + 1U, ' '), "too long", none_);
+    refuses("let x = " + std::string(100000U, '('), "nested too deeply", none_);
+    refuses("let x = " + std::string(100000U, '-') + "1", "nested too deeply", none_);
+    refuses("let x = 1\nlet y = x + x + x + x + x + x", "too large", [](Limits& l) { l.nodes = 10U; });
+    refuses("part P { var x = 0 }\nuse p[1e9] = P()", "", none_);
+    fails("var a = 0\nwhen a == 0 { a = 1 }\nwhen a == 1 { a = 0 }", "without time passing");
 }
 
 // Damaged text and snapshots must be refused or run; never crash. Run this

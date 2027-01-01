@@ -1,0 +1,53 @@
+--- a/tools/workflow-policy-check.py
++++ b/tools/workflow-policy-check.py
+@@ -13,6 +13,7 @@
+ EXPECTED_WORKFLOWS = (
+     ".github/workflows/build.yml",
+     ".github/workflows/codeql.yml",
++    ".github/workflows/engine.yml",
+     ".github/workflows/pages.yml",
+ )
+ TOP_LEVEL_PERMISSIONS = {
+@@ -22,6 +23,7 @@
+         "contents": "read",
+         "security-events": "write",
+     },
++    ".github/workflows/engine.yml": {"contents": "read"},
+     ".github/workflows/pages.yml": {"contents": "read"},
+ }
+ JOB_PERMISSIONS = {
+--- a/tools/workflow_policy_test.py
++++ b/tools/workflow_policy_test.py
+@@ -68,6 +68,23 @@
+     )
+     write_workflow(
+         root,
++        "engine.yml",
++        """name: engine
++on:
++  workflow_dispatch:
++permissions:
++  contents: read
++concurrency:
++  group: engine-${{ github.ref }}
++  cancel-in-progress: true
++jobs:
++  check:
++    runs-on: ubuntu-24.04
++    timeout-minutes: 10
++""",
++    )
++    write_workflow(
++        root,
+         "pages.yml",
+         """name: pages
+ on:
+@@ -98,7 +115,7 @@
+         evidence = workflow_policy_check.collect(ROOT)
+ 
+         self.assertTrue(evidence["ok"], evidence["problems"])
+-        self.assertEqual(evidence["workflow_count"], 3)
++        self.assertEqual(evidence["workflow_count"], 4)
+         self.assertEqual(
+             [workflow["path"] for workflow in evidence["workflows"]],
+             list(workflow_policy_check.EXPECTED_WORKFLOWS),

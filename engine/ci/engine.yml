@@ -1,0 +1,96 @@
+# Proposed workflow, not active. Workflows here need the maintainer's entry in
+# tools/workflow-policy-check.py; see "Turn on CI" in engine/CONTINUE.md.
+name: engine
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/engine.yml"
+      - "engine/**"
+      - "lab/**"
+      - "scenarios/**"
+      - "tools/engine*"
+      - "docs/engine/**"
+      - "components/arc/include/**"
+  pull_request:
+    paths:
+      - ".github/workflows/engine.yml"
+      - "engine/**"
+      - "lab/**"
+      - "scenarios/**"
+      - "tools/engine*"
+      - "docs/engine/**"
+      - "components/arc/include/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        step: [test, sanitize, cross, verify]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install compilers
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld g++
+
+      - name: Run engine checks
+        shell: bash
+        env:
+          STEP: ${{ matrix.step }}
+        run: ./tools/engine.sh "$STEP"
+
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+
+      - name: Install compilers and browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld g++
+          npm install --global playwright@1.63.0
+          playwright install --with-deps chromium
+
+      - name: Build and drive the lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./tools/engine.sh build
+          ./tools/engine.sh lab
+          NODE_PATH="$(npm root --global)" ./tools/engine.sh browser
+
+      - name: Keep the lab
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: arc-lab
+          path: build/engine/arc-lab.html
+          if-no-files-found: error

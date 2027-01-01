@@ -28,6 +28,17 @@ At a glance:
 - Error stance: setup can return `esp_err_t` / `arc::Result<T>`; impossible topology and hot-path contract violations fail early.
 - Transport stance: TCP, TLS, HTTP/HTTPS, UDP, ESP-NOW, MQTT, WebSocket, CoAP, and DDS-XRCE are composable lanes/codecs, not task-owning application frameworks.
 
+## Simulate without hardware
+
+Arc Engine runs devices, control loops, physics and networks on a computer or in a browser, with no board and no ESP-IDF. The same scenario gives bit-identical results in the terminal, C++, Python and WebAssembly.
+
+```sh
+tools/engine.sh build && build/engine/arc-sim run scenarios/greenhouse.arc
+tools/engine.sh lab    # then open build/engine/arc-lab.html
+```
+
+Start at [`docs/engine/index.md`](docs/engine/index.md). Results are only as good as the model: nothing in it is measured silicon timing.
+
 ## Why Arc
 
 Arc exists for firmware where "it probably initializes" and "the ISR usually keeps up" are not acceptable engineering contracts.
