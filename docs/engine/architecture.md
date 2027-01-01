@@ -14,7 +14,7 @@
 
 Everything above the bottom row is freestanding C++23: no standard library, no
 allocator beyond two hooks (`take`, `give`), no clock, no file, no thread. That
-is what lets one source run natively and as 73 kB of compressed WebAssembly.
+is what lets one source run natively and as 77 kB of compressed WebAssembly.
 
 ## Main ideas
 

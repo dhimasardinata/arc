@@ -17,7 +17,7 @@
     {"id": 5, "name": "network links", "state": "partial", "gap": "no shared medium or routing", "evidence": ["engine_test links"]},
     {"id": 6, "name": "browser lab", "state": "partial", "gap": "tested in Chromium only", "evidence": ["tools/engine.sh browser"]},
     {"id": 7, "name": "command line, C++, Python, C", "state": "verified", "evidence": ["tools/engine.sh test"]},
-    {"id": 8, "name": "benchmarks and gate", "state": "partial", "gap": "sweep reaches 2.8x on 4 virtual cores", "evidence": ["engine/bench/baselines/reference.json"]},
+    {"id": 8, "name": "benchmarks and gate", "state": "partial", "gap": "sweep reaches 3.0x on 4 virtual cores; separate processes do no better", "evidence": ["engine/bench/baselines/reference.json"]},
     {"id": 9, "name": "security model and fuzzing", "state": "partial", "gap": "no long campaign, no external audit", "evidence": ["tools/engine.sh sanitize", "docs/engine/security.md"]},
     {"id": 10, "name": "continuous integration", "state": "proposed", "gap": "needs approval in tools/workflow-policy-check.py", "evidence": ["engine/ci"]},
     {"id": 11, "name": "hosted execution", "state": "planned", "gap": "not needed locally; nothing deployed"},

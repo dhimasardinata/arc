@@ -44,7 +44,7 @@
  on:
 @@ -98,7 +115,7 @@
          evidence = workflow_policy_check.collect(ROOT)
- 
+
          self.assertTrue(evidence["ok"], evidence["problems"])
 -        self.assertEqual(evidence["workflow_count"], 3)
 +        self.assertEqual(evidence["workflow_count"], 4)

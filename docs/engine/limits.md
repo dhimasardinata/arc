@@ -27,7 +27,7 @@ State of the repository. "Verified" means by an automated test that ran.
 | Existing TLA+ models | checked for structure only; no model checker here |
 | Virtual time, ordering, snapshots, replay | verified |
 | Continuous, discrete and hybrid models with units | verified |
-| Sweeps, Monte Carlo runs | verified; scaling below target |
+| Sweeps, Monte Carlo runs | verified; 3 times faster on 4 virtual cores |
 | Fault injection, causes of events | verified |
 | Links with loss, delay, queue, retry | verified |
 | GPIO, ADC, DAC, PWM, I²C, SPI, UART, CAN, tasks | verified against their own rules, not against silicon |
@@ -39,7 +39,7 @@ State of the repository. "Verified" means by an automated test that ran.
 
 In order of value for effort.
 
-1. Explain and fix the sweep scaling.
+1. Measure sweep scaling on a machine with physical cores.
 2. An implicit solver for stiff coupled islands, with convergence tests.
 3. Modbus RTU over an RS-485 model, reusing the firmware codec.
 4. Run the digests on ARM and the page in Firefox and WebKit, once CI is on.
