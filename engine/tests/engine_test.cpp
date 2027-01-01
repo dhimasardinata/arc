@@ -1,0 +1,736 @@
+// Engine verification. Three kinds of evidence, strongest first:
+//   1. answers known independently (analysis, libm, hand computation)
+//   2. agreement with slower reference implementations
+//   3. invariants: replay, snapshot and observation change nothing
+// plus hostile input, which must fail cleanly. Run one group with its name.
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "arc/engine/describe.hpp"
+
+using namespace arc::engine;
+
+namespace {
+
+int failures = 0;
+int checks = 0;
+
+void check(const bool good, const std::string& what)
+{
+    ++checks;
+    if (!good) {
+        ++failures;
+        std::printf("FAIL: %s\n", what.c_str());
+    }
+}
+
+void close_to(const double got, const double want, const double slack, const std::string& what)
+{
+    check(std::fabs(got - want) <= slack, what + ": got " + std::to_string(got) + ", want " + std::to_string(want) + " +- " + std::to_string(slack));
+}
+
+Str view(const std::string& s)
+{
+    return Str{s.data(), static_cast<u32>(s.size())};
+}
+
+std::string text(const Text& t)
+{
+    return {t.buf.ptr == nullptr ? "" : t.buf.ptr, t.buf.len};
+}
+
+struct Sim {
+    Program p{};
+    std::unique_ptr<World> w{};
+
+    explicit Sim(const std::string& source, const u64 seed = 1U, const Oracle& oracle = {}, const Limits& limits = {})
+    {
+        if (!compile(p, view(source))) {
+            check(false, "scenario should compile: " + text(p.syntax.fault.text) + "\n" + source);
+            return;
+        }
+        w = std::make_unique<World>(p, seed, limits, oracle);
+    }
+    Status run(const double until)
+    {
+        Status s{};
+        do {
+            s = w->run(nanos(until));
+            w->rows.clear();
+        } while (s == Status::drain);
+        return s;
+    }
+    double get(const std::string& name)
+    {
+        u32 symbol = 0U;
+        u32 item = 0U;
+        check(w->resolve(view(name), symbol, item), "no value named " + name);
+        return w->peek(symbol, item);
+    }
+};
+
+std::string slurp(const std::string& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    std::ostringstream out;
+    out << file.rdbuf();
+    return out.str();
+}
+
+// ---- 1. known answers ----------------------------------------------------
+
+double ulps(const double got, const double want)
+{
+    if (got == want) {
+        return 0.0;
+    }
+    return std::fabs(got - want) / (std::nextafter(std::fabs(want), std::numeric_limits<double>::infinity()) - std::fabs(want));
+}
+
+void test_math()
+{
+    struct Row {
+        const char* name;
+        double low;
+        double high;
+        double limit;  // ulp
+        double (*mine)(double);
+        double (*libm)(double);
+    };
+    const Row rows[] = {
+        {"exp", -700.0, 700.0, 1.5, [](double x) { return math::exp(x); }, [](double x) { return std::exp(x); }},
+        {"expm1", -0.34, 0.34, 2.0, [](double x) { return math::expm1(x); }, [](double x) { return std::expm1(x); }},
+        {"log", 1e-300, 1e6, 1.5, [](double x) { return math::log(x); }, [](double x) { return std::log(x); }},
+        {"log near 1", 0.9, 1.1, 1.5, [](double x) { return math::log(x); }, [](double x) { return std::log(x); }},
+        {"sin", -0.78, 0.78, 1.5, [](double x) { return math::sin(x); }, [](double x) { return std::sin(x); }},
+        {"cos", -0.78, 0.78, 1.5, [](double x) { return math::cos(x); }, [](double x) { return std::cos(x); }},
+        {"tanh", -3.0, 3.0, 6.0, [](double x) { return math::tanh(x); }, [](double x) { return std::tanh(x); }},
+    };
+    for (const auto& row : rows) {
+        double worst = 0.0;
+        for (u32 i = 0U; i < 200000U; ++i) {
+            const double x = row.low + (row.high - row.low) * random::unit(1U, 2U, i);
+            worst = std::max(worst, ulps(row.mine(x), row.libm(x)));
+        }
+        std::printf("  %-10s on [%g, %g]: worst %.2f ulp against libm\n", row.name, row.low, row.high, worst);
+        check(worst <= row.limit, std::string(row.name) + " accuracy");
+    }
+    double worst = 0.0;
+    for (u32 i = 0U; i < 200000U; ++i) {
+        const double x = 2e5 * (random::unit(1U, 3U, i) - 0.5);
+        worst = std::max({worst, std::fabs(math::sin(x) - std::sin(x)), std::fabs(math::cos(x) - std::cos(x))});
+    }
+    std::printf("  sin, cos   on [-1e5, 1e5]: worst absolute error %.2g\n", worst);
+    check(worst < 4e-16 * 4.0, "sin/cos argument reduction");
+    check(math::exp(1000.0) == math::inf && math::exp(-1000.0) == 0.0, "exp limits");
+    check(std::isnan(math::log(-1.0)) && math::log(0.0) == -math::inf, "log limits");
+    check(math::floor(-0.5) == -1.0 && math::floor(2.0) == 2.0 && math::round(-2.5) == -3.0 && math::round(2.5) == 3.0, "floor and round");
+    check(math::mod(-1.0, 24.0) == 23.0 && math::pow(2.0, 10.0) == 1024.0 && math::pow(2.0, -1.0) == 0.5, "mod and pow");
+    close_to(math::probit(0.975), 1.959963984540054, 1e-14, "probit(0.975)");
+    close_to(math::probit(1e-10), -6.361340902404056, 1e-12, "probit tail");
+}
+
+void test_random()
+{
+    const u32 n = 1000000U;
+    double sum = 0.0;
+    double square = 0.0;
+    double quartic = 0.0;
+    u32 bin[64]{};
+    for (u32 i = 0U; i < n; ++i) {
+        const double u = random::unit(5U, 6U, i);
+        ++bin[static_cast<u32>(u * 64.0)];
+        const double z = math::probit(u);
+        sum += z;
+        square += z * z;
+        quartic += z * z * z * z;
+    }
+    close_to(sum / n, 0.0, 0.005, "normal mean");
+    close_to(square / n, 1.0, 0.007, "normal variance");
+    close_to(quartic / n, 3.0, 0.05, "normal fourth moment");
+    double chi = 0.0;
+    for (const u32 count : bin) {
+        chi += (count - n / 64.0) * (count - n / 64.0) / (n / 64.0);
+    }
+    check(chi > 30.0 && chi < 110.0, "uniform chi-square over 64 bins: " + std::to_string(chi));
+}
+
+void test_units()
+{
+    const auto si = [](const std::string& s) {
+        double value = 0.0;
+        Dim dim{};
+        check(parse_value(view(s), value, dim), "unit should parse: " + s);
+        return value;
+    };
+    close_to(si("30 degC"), 303.15, 1e-12, "degC");
+    close_to(si("1 kWh"), 3.6e6, 0.0, "kWh");
+    close_to(si("5.5 W/m2/K"), 5.5, 0.0, "chained division");
+    close_to(si("2 kJ/(kg*K)"), 2000.0, 1e-9, "brackets");
+    close_to(si("9.6 kbps"), 9600.0, 1e-9, "kbps");
+    close_to(si("32 B"), 256.0, 0.0, "bytes");
+    close_to(si("-4 mA"), -0.004, 1e-18, "negative");
+    close_to(si("60 rpm"), 2.0 * math::pi, 1e-14, "rpm");
+    for (const char* bad : {"3 parsec", "3 m/", "3 m^", "x", "", "3 m m", "1e999"}) {
+        double value = 0.0;
+        Dim dim{};
+        check(!parse_value(Str{bad}, value, dim), std::string("unit should be refused: ") + bad);
+    }
+    for (const char* name : {"W", "J/K", "m3/s", "ohm", "V", "bps", "Pa"}) {
+        Unit unit{};
+        Text shown{};
+        check(parse_unit(Str{name}, unit), name);
+        put_dim(shown, unit.dim);
+        check(text(shown) == name, std::string("unit prints as itself: ") + name);
+    }
+}
+
+void test_analytic()
+{
+    // First-order lag, against the exponential, for each solver.
+    for (const char* solver : {"auto", "rk45 tol 1e-10", "rk4 step 0.1 s"}) {
+        Sim s(std::string("run 10 s\nsolver ") + solver + "\nstate x = 1 rate -x / 2 s\n");
+        s.run(7.0);
+        close_to(s.get("x"), std::exp(-3.5), solver[2] == '4' ? 1e-8 : 1e-9, std::string("decay with ") + solver);
+    }
+    // Harmonic oscillator: phase and energy after 1000 rad.
+    {
+        Sim s("run 1000 s\nsolver rk45 tol 1e-11 step 1 s\nstate x = 1 m rate v\nstate v = 0 m/s rate -x / 1 s2\n");
+        s.run(1000.0);
+        const double x = s.get("x");
+        const double v = s.get("v");
+        close_to(x, std::cos(1000.0), 1e-6, "oscillator position");
+        close_to(x * x + v * v, 1.0, 1e-6, "oscillator energy");
+    }
+    // Forced, time-dependent rate: x' = cos t.
+    {
+        Sim s("run 100 s\nsolver rk45 tol 1e-10 step 1 s\nstate x = 0 rate cos(time / 1 s) / 1 s\n");
+        s.run(50.0);
+        close_to(s.get("x"), std::sin(50.0), 1e-8, "time-dependent rate");
+    }
+    // Falling ball: impact instants are geometric in the restitution factor.
+    {
+        Sim s(R"(run 20 s
+solver rk45 tol 1e-10 step 50 ms
+state h = 10 m rate v
+state v = 0 m/s rate -9.81 m/s2
+var hits = 0
+var first = 0 s
+var third = 0 s
+when h <= 0 m and v < 0 m/s {
+    v = -0.8 * v
+    hits += 1
+    if hits == 1 { first = time }
+    if hits == 3 { third = time }
+}
+)");
+        s.run(7.0);
+        const double fall = std::sqrt(2.0 * 10.0 / 9.81);
+        close_to(s.get("first"), fall, 3e-9, "first impact instant");
+        close_to(s.get("third"), fall * (1.0 + 2.0 * 0.8 + 2.0 * 0.64), 1e-7, "third impact instant");
+    }
+    // A condition on the clock alone fires to the nanosecond.
+    {
+        Sim s("run 1 h\nvar at_ = 0 s\nwhen time > 1234.5 s { at_ = time }\n");
+        s.run(3600.0);
+        close_to(s.get("at_"), 1234.5, 2e-9, "clock condition");
+    }
+    // Conservation: heat leaving one body enters the other.
+    {
+        Sim s(R"(run 1 h
+solver rk45 tol 1e-9 step 10 s
+let flow = 5 W/K * (a - b)
+state a = 90 degC rate -flow / 800 J/K
+state b = 10 degC rate flow / 200 J/K
+)");
+        s.run(3600.0);
+        close_to(800.0 * s.get("a") + 200.0 * s.get("b"), 800.0 * 363.15 + 200.0 * 283.15, 1e-4, "energy balance");
+        close_to(s.get("a"), 347.15, 1e-5, "equilibrium temperature");
+    }
+    // A jump in a rate must not stall or bias the adaptive solver.
+    {
+        Sim s("run 1 h\nsolver rk45 tol 1e-8 step 60 s\nstate x = 0 s rate 1\nstate y = 0 s rate x > 1000.3 s ? 1 : 0\n");
+        s.run(3600.0);
+        close_to(s.get("y"), 3600.0 - 1000.3, 1e-4, "integral across a jump");
+    }
+    // Handlers with many live registers that read a state mid-expression.
+    {
+        std::string sum = "x";
+        for (int i = 1; i < 40; ++i) {
+            sum = std::to_string(i) + " * k + (" + sum + ")";
+        }
+        Sim s("run 10 s\nsolver rk45 tol 1e-11 step 1 s\nparam k = 1\nstate x = 1 rate -x / 2 s\nstate y = 0 rate x / 1 s\nvar got = 0\nat 3 s { got = " + sum + " }\n");
+        s.run(10.0);
+        close_to(s.get("got"), 780.0 + std::exp(-1.5), 1e-8, "register windows do not overlap");
+    }
+}
+
+void test_convergence()
+{
+    const auto error = [](const double step) {
+        std::ostringstream src;
+        src << "run 10 s\nsolver rk4 step " << step << " s\nstate x = 1 rate v\nstate v = 0 1/s rate -x / 1 s2\n";
+        std::string fixed = src.str();
+        fixed.replace(fixed.find("0 1/s"), 5, "0 Hz ");
+        Sim s(fixed);
+        s.run(8.0);
+        return std::fabs(s.get("x") - std::cos(8.0));
+    };
+    const double order = std::log2(error(0.1) / error(0.05));
+    std::printf("  rk4 observed order %.2f\n", order);
+    close_to(order, 4.0, 0.25, "rk4 convergence order");
+    double last = 1.0;
+    for (const char* tol : {"1e-4", "1e-6", "1e-8", "1e-10"}) {
+        Sim s(std::string("run 10 s\nsolver rk45 tol ") + tol + " step 10 s\nstate x = 1 rate v\nstate v = 0 Hz rate -x / 1 s2\n");
+        s.run(8.0);
+        const double e = std::fabs(s.get("x") - std::cos(8.0));
+        std::printf("  rk45 tol %s: error %.2g\n", tol, e);
+        check(e < last && e < 10.0 * std::atof(tol), std::string("rk45 error follows tolerance ") + tol);
+        last = e;
+    }
+}
+
+void test_links()
+{
+    // Serialisation, latency and FIFO order, by hand: 125 B at 1 kbps is 1 s.
+    Sim s(R"(run 60 s
+link wire { rate 1 kbps; latency 250 ms; queue 2 }
+var got = 0
+var at_ = 0 s
+var count_ = 0
+at 1 s { send wire 125 B { got = 1, at_ = time }
+         send wire 125 B { got = 2, at_ = time }
+         send wire 125 B { got = 3, at_ = time }
+         send wire 125 B { got = 4, at_ = time } }
+on got { count_ += 1 }
+)");
+    s.run(2.2);
+    check(s.get("got") == 0.0, "nothing arrives before airtime plus latency");
+    s.run(2.25);
+    check(s.get("got") == 1.0, "first message arrives on time");
+    s.run(4.3);
+    check(s.get("got") == 3.0 && s.get("count_") == 3.0, "three of four fit the queue, in order");
+    u32 symbol = 0U;
+    u32 item = 0U;
+    check(s.w->resolve("wire", symbol, item), "link resolves");
+    const u32 base = s.w->slot_of(symbol, 0U);
+    check(s.w->v[base + stat_sent] == 4.0 && s.w->v[base + stat_dropped] == 1.0 && s.w->v[base + stat_arrived] == 3.0, "link counters");
+    close_to(s.w->v[base + stat_airtime], 3.0, 1e-9, "airtime");
+
+    // M/M/1 queue: mean time in system is 1 / (mu - lambda).
+    Sim q(R"(run 200000 s
+link server { rate 1 bps }
+var done = 0 s
+var total = 0 s
+var served = 0
+var born = 0 s
+var arrival = 0 s
+every exponential(2 s) { send server (exponential(1) * 1 bit) { done = time } }
+on done { total += time - done; served += 1 }
+)");
+    q.run(200000.0);
+    close_to(q.get("total") / q.get("served"), 2.0, 0.06, "M/M/1 mean sojourn time");
+
+    // Loss with retries: p^(r+1) of messages are finally lost.
+    Sim l("run 100000 s\nlink air { loss 30 %; retry 1; timeout 10 ms }\nvar x = 0\nevery 1 s { send air { x = 1 } }\n");
+    l.run(99999.0);
+    check(l.w->resolve("air", symbol, item), "link resolves");
+    close_to(l.w->v[l.w->slot_of(symbol, 0U) + stat_lost] / 100000.0, 0.09, 0.004, "residual loss after one retry");
+}
+
+void test_order()
+{
+    // Work caused at an instant runs after everything already due at it, and
+    // declaration order breaks ties.
+    Sim s(R"(run 10 s
+var trail = 0
+var flag = 0
+link now { }
+var ping = 0
+every 1 s { trail = trail * 10 + 1; flag = 1; send now { ping = ping + 1 } }
+when flag == 1 { trail = trail * 10 + 3; flag = 0 }
+every 1 s { trail = trail * 10 + 2 }
+on ping { trail = trail * 10 + 4 }
+)");
+    s.run(0.0);
+    check(s.get("trail") == 1234.0, "superdense order: " + std::to_string(s.get("trail")));
+
+    Sim loop("run 1 s\nvar a = 0\nvar b = 0\nwhen a > b { b = a + 1 }\nwhen b > a { a = b + 1 }\nat 0.5 s { a = 1 }\n");
+    check(loop.run(1.0) == Status::failed && text(loop.w->why).find("without time passing") != std::string::npos, "a causal loop is reported, not spun");
+    close_to(seconds(loop.w->core.now), 0.5, 1e-12, "causal loop instant");
+}
+
+// ---- 2 and 3. references and invariants ------------------------------------
+
+template <typename Queue>
+std::vector<u64> drain(const u64 seed)
+{
+    Queue queue{};
+    std::vector<u64> out;
+    u64 draw = 0U;
+    const auto next = [&](const u64 range) { return random::fold(seed, ++draw) % range; };
+    i64 now = 0;
+    for (u32 i = 0U; i < 4000U; ++i) {
+        if (queue.size() == 0U || next(5U) < 3U) {
+            queue.push(Event{.time = now + static_cast<i64>(next(4U)), .rank = rank(0U, static_cast<u32>(next(3U)), static_cast<u32>(next(4U))), .seq = i});
+        } else {
+            const Event e = queue.top();
+            queue.pop();
+            now = e.time;
+            out.push_back(random::fold(random::fold(static_cast<u64>(e.time), e.rank), e.seq));
+        }
+    }
+    return out;
+}
+
+void test_queue()
+{
+    for (u64 seed = 0U; seed < 60U; ++seed) {
+        const auto want = drain<ScanQueue>(seed);
+        check(drain<Heap<4>>(seed) == want && drain<Heap<2>>(seed) == want, "heap matches the linear-scan queue, seed " + std::to_string(seed));
+    }
+}
+
+// Builds a random but valid scenario covering most language features.
+std::string invent(const u64 seed)
+{
+    u64 draw = 0U;
+    const auto pick = [&](const u32 n) { return static_cast<u32>(random::fold(seed, ++draw) % n); };
+    std::ostringstream s;
+    const u32 count = 1U + pick(7U);
+    s << "run 60 s\nrecord every " << 1 + pick(9U) << " s\nsolver " << (pick(2U) ? "auto" : "rk45") << " tol 1e-6 step " << 1 + pick(20U) << " s\n";
+    s << "param gain = " << 1 + pick(5U) << "\nvar shared = 0\nvar hits = 0\n";
+    s << "link bus { rate " << 20 + pick(400U) << " bps; latency " << pick(3U) * 50 << " ms; jitter " << pick(2U) * 300 << " ms; loss " << pick(40U) << " %; queue " << 1 + pick(6U) << "; retry " << pick(3U) << " }\n";
+    s << "part Cell {\n  in feed = 0\n  param tau = (2 + " << pick(6U) << " + index) * 1 s\n  param size = uniform(0.5, 2)\n";
+    s << "  state x = " << pick(4U) << " rate (feed + u * size - x) / tau\n";
+    const bool pair = pick(2U) != 0U;
+    if (pair) {
+        s << "  state y = 1 rate (x - y * abs(y)) / 3 s\n";
+    }
+    s << "  var u = 1\n  var heard = 0\n  fault dead at " << 5 + pick(20U) << " s + index * 4 s for 8 s\n";
+    s << "  every " << 1 + pick(4U) << " s" << (pick(2U) ? " phase index * 0.25 s" : "") << " {\n";
+    s << "    if not dead { u = clamp(gain - x + normal(0, 0.2), -3, 3) } else { u = 0 }\n    shared += 0.01 * u\n";
+    s << "    send bus 4 B { cell[" << (pick(2U) ? "mod(index + 1, count(cell))" : "index") << "].heard = x, shared = shared * 0.99 }\n  }\n";
+    s << "  on heard { u += 0.1 * heard }\n";
+    s << "  when x > " << 1 + pick(3U) << " { hits += 1; x = x * 0.5 }\n";
+    if (pair) {
+        s << "  when y < 0.3 or dead { hits += 1 }\n";
+    }
+    s << "}\n";
+    s << "use cell[" << count << "] = Cell(" << (pick(2U) ? "feed = index > 0 ? 0.3 * cell[index - 1].x : sin(time / 9 s)" : "feed = 0.1 * shared") << ")\n";
+    s << "use solo = Cell(feed = mean(cell.x))\n";
+    s << "when sum(cell.x) > " << 2 + pick(6U) << " { hits += 1 }\nat " << 50 + pick(50U) << " s { gain = 2 }\n";
+    s << "measure top = max(max(cell.x))\n";
+    std::string out = s.str();
+    const auto at = out.find("at ", out.find("when sum"));
+    out.erase(at, out.find('\n', at) - at);  // `gain` is a parameter: change it by poke
+    // `cell` and `solo` share a part; its internal sends need the array.
+    return out;
+}
+
+// Shard `part` of `parts`, so the slowest group can use every core.
+void test_equivalence(const u64 part, const u64 parts)
+{
+    for (u64 seed = 1U + part; seed <= 120U; seed += parts) {
+        const std::string source = invent(seed);
+        const auto poke = [](Sim& s) {
+            u32 symbol = 0U;
+            u32 item = 0U;
+            check(s.w->resolve("gain", symbol, item) && s.w->poke(symbol, item, 2.5, nanos(27.125)), "poke a parameter");
+        };
+        const auto whole = [&](const Oracle& oracle, const bool record) {
+            Sim s(source, seed, oracle);
+            if (!s.w) {
+                return u64{0U};
+            }
+            s.w->recording = record;
+            poke(s);
+            check(s.run(60.0) == Status::ok, "random scenario runs: " + text(s.w->why) + "\n" + source);
+            return s.w->hash();
+        };
+        const u64 want = whole({}, true);
+        if (failures > 3) {
+            return;
+        }
+        const std::string tag = " (random scenario " + std::to_string(seed) + ")";
+        check(whole({}, false) == want, "recording changes nothing" + tag);
+        check(whole({.scan = true}, false) == want, "linear-scan queue agrees" + tag);
+        check(whole({.split = true}, false) == want, "per-element events agree" + tag);
+        Sim s(source, seed);
+        poke(s);
+        u64 draw = 0U;
+        double now = 0.0;
+        Vec<u8> image{};
+        while (now < 60.0) {
+            now = std::min(60.0, now + 12.0 * random::unit(seed, 99U, ++draw));
+            s.w->save(image);
+            s.run(std::min(60.0, now + 11.0));
+            check(s.w->restore(image.ptr, image.len), "snapshot restores" + tag);
+            static_cast<void>(s.get("solo.x"));
+            s.run(now);
+            for (u32 i = 0U; i < s.p.expects.len; ++i) {
+                static_cast<void>(s.w->expect(i));
+            }
+        }
+        check(s.w->hash() == want, "interrupted, rewound and inspected run agrees" + tag);
+    }
+}
+
+// Each element of an array must equal a world that holds it alone.
+void test_sparse()
+{
+    Sim many(R"(run 100 s
+part Tank { param k = 1 + index; state x = 1 rate -x * k / 50 s; every 7 s { x += 0.1 } }
+use tank[20] = Tank()
+)");
+    many.run(100.0);
+    for (u32 i = 0U; i < 20U; i += 7U) {
+        Sim one("run 100 s\nstate x = 1 rate -x * " + std::to_string(1U + i) + " / 50 s\nevery 7 s { x += 0.1 }\n");
+        one.run(100.0);
+        close_to(many.get("tank[" + std::to_string(i) + "].x"), one.get("x"), 1e-15, "element equals a lone copy");
+    }
+}
+
+void test_golden(const std::string& root)
+{
+    std::istringstream lines(slurp(root + "/engine/tests/golden.txt"));
+    std::string digest;
+    std::string file;
+    u32 seen = 0U;
+    while (lines >> digest >> file) {
+        Sim s(slurp(root + "/scenarios/" + file), 0U);
+        if (!s.w) {
+            continue;
+        }
+        World w{s.p, s.p.syntax.seed};
+        w.recording = false;
+        w.run(nanos(s.p.syntax.span));
+        Text got{};
+        put_hash(got, w.hash());
+        check(text(got) == digest, file + " digest is " + text(got) + ", recorded " + digest);
+        for (u32 i = 0U; i < s.p.expects.len; ++i) {
+            check(w.expect(i), file + " expectation " + std::to_string(i));
+        }
+        ++seen;
+    }
+    check(seen >= 5U, "golden digests were found");
+}
+
+// ---- 4. hostile input -------------------------------------------------------
+
+void test_errors()
+{
+    const std::pair<const char*, const char*> bad[] = {
+        {"let x = 1 m + 1 s", "mixes `m` and `s`"},
+        {"let x = y", "unknown name `y`"},
+        {"let a = b\nlet b = a", "depends on itself"},
+        {"state x = 1 m rate 1 m", "rate"},
+        {"var x = 0\nvar x = 1", "already declared"},
+        {"let x = 20 degC + 5 degC", "273.15"},
+        {"param p = 1\nat 1 s { p = 2 }", "cannot be assigned"},
+        {"every 1 { }", "a period mixes"},
+        {"let x = sin(1 m)", "plain number"},
+        {"let x = normal(0, 1)", "random draws"},
+        {"part P { in a }\nuse p = P()", "not connected"},
+        {"part P { in a }\nuse p = P(b = 1)", "no input or parameter named `b`"},
+        {"use p = Nope()", "unknown part"},
+        {"part P { var x = 0 }\nuse p[3] = P()\nlet y = p.x", "every element"},
+        {"part P { var x = 0 }\nuse p[0] = P()", "whole element count"},
+        {"part P { use p = P() }\nuse p = P()", "nested too deeply"},
+        {"every 1 s {", "no closing brace"},
+        {"let x = (1", "expected `)`"},
+        {"let x = 3 furlong", "unknown unit `furlong`"},
+        {"measure m = max(time)\nvar x = 0\nevery 1 s { if m > 1 s { x = 1 } }", "is a measure"},
+        {"let x = \"", "closing quote"},
+        {"link l { speed 3 }", "a link has rate"},
+        {"var x = 0\nvar i = 0\npart P { state y = 0 rate p[i].y / 1 s }\nuse p[2] = P()", "known before the run"},
+        {"banana", "expected a declaration"},
+        {"solver euler", "auto, rk45 or rk4"},
+        {"run 5", "a duration"},
+        {"let time = 3", "reserved"},
+    };
+    for (const auto& [source, want] : bad) {
+        Program p{};
+        check(!compile(p, Str{source}), std::string("should not compile: ") + source);
+        const std::string got = text(p.syntax.fault.text);
+        check(got.find(want) != std::string::npos, std::string("message for `") + source + "` should mention `" + want + "`, got `" + got + "`");
+    }
+    const auto fails = [](const std::string& source, const char* want, const Limits& limits = {}) {
+        Sim s(source, 1U, {}, limits);
+        if (s.w) {
+            check(s.run(10.0) == Status::failed && text(s.w->why).find(want) != std::string::npos, "run should fail with `" + std::string(want) + "`, got `" + text(s.w->why) + "`");
+        }
+    };
+    fails("var x = 1\nat 1 s { x = 1 / (x - 1) }", "stopped being finite");
+    fails("state x = 1 rate x * x * x / 1 s", "finite");
+    fails("part P { var x = 0 }\nuse p[3] = P()\nvar i = 9\nat 1 s { p[i].x = 1 }", "out of range");
+    fails("var n = 1\nevery n * 1 s { n = 0 }", "period");
+    fails("at 1 s { require 1 > 2 \"sums\" }", "sums");
+    fails("link l { loss 2 }\nvar x = 0\nat 1 s { send l { x = 1 } }", "link setting");
+    fails("var x = 0\nevery 1 ms { x += 1 }", "event limit", Limits{.events = 500U});
+    fails("var x = 0\nevery 1 ms { x += 1 }", "compute limit", Limits{.work = 5000U});
+    fails("link l { latency 1 h }\nvar x = 0\nevery 1 ms { send l { x = 1 } }", "too many pending", Limits{.queue = 100U});
+    Program big{};
+    big.syntax.limits.slots = 1000U;
+    check(!compile(big, "part P { var x = 0 }\nuse p[2000] = P()"), "slot limit");
+}
+
+// Damaged text and snapshots must be refused or run; never crash. Run this
+// under the sanitizers (tools/engine.sh test --sanitize).
+void test_damage(const std::string& root)
+{
+    std::vector<std::string> seeds;
+    for (const char* name : {"greenhouse", "pcba", "iot", "motor", "rack"}) {
+        seeds.push_back(slurp(root + "/scenarios/" + name + ".arc"));
+    }
+    const std::string marks = "{}()[]=+-*/<>?:.,;#\"\n 09aekmsW%^!";
+    u32 compiled = 0U;
+    for (u32 round = 0U; round < 3000U; ++round) {
+        u64 draw = 0U;
+        const auto pick = [&](const size_t n) { return static_cast<size_t>(random::fold(round, ++draw) % n); };
+        std::string source = seeds[pick(seeds.size())];
+        for (size_t i = 0U; i <= pick(4U); ++i) {
+            const size_t at = pick(source.size());
+            switch (pick(4U)) {
+                case 0U:
+                    source.erase(at, 1U + pick(30U));
+                    break;
+                case 1U:
+                    source[at] = marks[pick(marks.size())];
+                    break;
+                case 2U:
+                    source.insert(at, source.substr(pick(source.size()), pick(60U)));
+                    break;
+                default:
+                    source.insert(at, 1U, static_cast<char>(pick(256U)));
+                    break;
+            }
+        }
+        Program p{};
+        p.syntax.limits.slots = 200000U;
+        p.syntax.limits.edges = 2000000U;
+        if (compile(p, view(source))) {
+            ++compiled;
+            World w{p, 1U, Limits{.queue = 100000U, .work = 300000U}};
+            w.run(nanos(p.syntax.span), 2000U);
+        } else {
+            check(p.syntax.fault.text.buf.len != 0U, "a refusal has a message");
+        }
+    }
+    std::printf("  3000 damaged scenarios: %u still compiled and ran within limits\n", compiled);
+
+    Sim s(seeds[2]);
+    s.run(7300.0);
+    Vec<u8> image{};
+    s.w->save(image);
+    u32 refused = 0U;
+    u32 accepted = 0U;
+    for (u32 round = 0U; round < 3000U; ++round) {
+        Vec<u8> bad{};
+        bad.assign(image);
+        const u32 at = 24U + static_cast<u32>(random::fold(round, 1U) % (bad.len - 24U));
+        bad[at] = static_cast<u8>(random::fold(round, 2U));
+        if (round % 2U == 1U) {
+            // A forged digest gets past the checksum and meets the range checks.
+            const u64 sum = World::digest(bad.ptr + 24U, bad.len - 24U);
+            copy(bad.ptr + 16U, &sum, 8U);
+        }
+        World w{s.p, 1U, Limits{.queue = 100000U, .work = 20000U}};
+        if (w.restore(bad.ptr, bad.len)) {
+            ++accepted;
+            w.run(nanos(7400.0), 200U);
+        } else {
+            ++refused;
+        }
+    }
+    std::printf("  3000 damaged snapshots: %u refused, %u accepted and run within limits\n", refused, accepted);
+    check(refused >= 1400U, "the digest catches accidental damage");
+    check(!s.w->restore(image.ptr, image.len / 2U) && !s.w->restore(image.ptr, 3U), "truncated snapshots are refused");
+}
+
+// Overrides obey the same unit rules as the language.
+void test_override()
+{
+    const auto compiles = [](const char* name, const char* raw) {
+        Program p{};
+        double value = 0.0;
+        Dim dim{};
+        check(parse_value(Str{raw, static_cast<u32>(std::strlen(raw))}, value, dim), "value parses");
+        override_with(p, Str{name, static_cast<u32>(std::strlen(name))}, value, dim);
+        const std::string source = "run 1 s\npart Zone { param goal = 20 degC\nvar open = 0 }\nuse zone[3] = Zone()\nlet twice = 2\n";
+        return compile(p, Str{source.data(), static_cast<u32>(source.size())});
+    };
+    check(compiles("zone.goal", "28 degC"), "sets the whole array");
+    check(compiles("zone[2].goal", "301 K"), "sets one element");
+    check(!compiles("zone[3].goal", "28 degC"), "element out of range");
+    check(!compiles("zone[2].gaol", "28 degC"), "misspelled element");
+    check(!compiles("zone.goal", "28"), "missing unit");
+    check(!compiles("zone.open", "1 s"), "unit on a plain number");
+    check(!compiles("twice", "3"), "formulas cannot be set");
+}
+
+void test_report()
+{
+    Sim s("scenario \"quote \\ me\"\nrun 10 s\nparam p = 3 degC in 0 degC..9 degC \"help\"\nstate x = 1 m rate 1 m/s\nmeasure top = max(x)\nexpect top > 1 m\nat 1 s { log \"hi\", x / 1 m }\n");
+    s.run(10.0);
+    Text a{};
+    describe(s.p, *s.w, a);
+    Text b{};
+    describe_report(s.p, *s.w, b);
+    Text c{};
+    describe_notes(s.p, *s.w, c);
+    check(text(a).find("\"low\":273.15") != std::string::npos, "describe carries ranges: " + text(a));
+    check(text(b).find("\"value\":11") != std::string::npos, "report carries measures: " + text(b));
+    check(text(c).find("hi 2") != std::string::npos, "notes carry text: " + text(c));
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    std::setvbuf(stdout, nullptr, _IOLBF, 1U << 16U);
+    const std::string root = argc > 1 ? argv[1] : ".";
+    const std::string only = argc > 2 ? argv[2] : "";
+    const u64 part = argc > 4 ? std::strtoull(argv[3], nullptr, 10) : 0U;
+    const u64 parts = argc > 4 ? std::max<u64>(1U, std::strtoull(argv[4], nullptr, 10)) : 1U;
+    const std::pair<const char*, std::function<void()>> groups[] = {
+        {"math", test_math},
+        {"random", test_random},
+        {"units", test_units},
+        {"analytic", test_analytic},
+        {"convergence", test_convergence},
+        {"links", test_links},
+        {"order", test_order},
+        {"queue", test_queue},
+        {"sparse", test_sparse},
+        {"equivalence", [&] { test_equivalence(part, parts); }},
+        {"golden", [&] { test_golden(root); }},
+        {"errors", test_errors},
+        {"damage", [&] { test_damage(root); }},
+        {"override", test_override},
+        {"report", test_report},
+    };
+    for (const auto& [name, body] : groups) {
+        if (!only.empty() && only != name) {
+            continue;
+        }
+        const int before = failures;
+        const auto begin = std::chrono::steady_clock::now();
+        body();
+        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - begin;
+        std::printf("%-12s %s  %.2f s\n", name, failures == before ? "ok" : "FAILED", took.count());
+    }
+    std::printf("arc engine tests: %d checks, %d failures\n", checks, failures);
+    return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
