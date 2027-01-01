@@ -1,5 +1,7 @@
 # Arc
 
+Try the [hardware-independent greenhouse lab](lab/README.md) in a browser or run the same C++ model headlessly. The firmware workflow below remains available.
+
 [![build](https://github.com/dhimasardinata/arc/actions/workflows/build.yml/badge.svg)](https://github.com/dhimasardinata/arc/actions/workflows/build.yml)
 [![docs](https://github.com/dhimasardinata/arc/actions/workflows/pages.yml/badge.svg)](https://github.com/dhimasardinata/arc/actions/workflows/pages.yml)
 [![codeql](https://github.com/dhimasardinata/arc/actions/workflows/codeql.yml/badge.svg)](https://github.com/dhimasardinata/arc/actions/workflows/codeql.yml)

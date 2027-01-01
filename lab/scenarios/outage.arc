@@ -1,0 +1,12 @@
+arc.greenhouse/1
+hours=24
+seed=42
+initial_c=22
+initial_rh=72
+peak_c=27
+target_c=28
+noise_mc=200
+delay_s=20
+fan_w=180
+failure_min=720
+outage_min=120

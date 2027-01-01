@@ -297,6 +297,7 @@ jobs:
           set -euo pipefail
           chmod +x tools/host-tests.sh
           ./tools/host-tests.sh
+          make -C lab test gpio
 
       - name: Host schema generator
         shell: bash

@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'self'; img-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+        />
+        <title>Greenhouse · Arc Lab</title>
+        <link rel="stylesheet" href="style.css" />
+        <link rel="icon" href="data:," />
+        <script type="module" src="app.js"></script>
+    </head>
+    <body>
+        <header>
+            <div class="logo">
+                <svg
+                    width="32"
+                    height="28"
+                    viewBox="0 0 32 28"
+                    fill="currentColor"
+                    aria-hidden="true"
+                >
+                    <path d="M0 26 13 2h6L6 26zm10 0L21 6l11 20h-7l-4-8-4 8z" /></svg
+                >Arc
+            </div>
+            <div class="project">
+                <span data-icon="folder"></span
+                ><select id="project" aria-label="Open scenario">
+                    <option value="custom" disabled>Custom run</option>
+                    <option value="greenhouse">Greenhouse</option>
+                    <option value="outage">Fan outage</option>
+                    <option value="import">Import .arc…</option></select
+                ><span data-icon="down"></span>
+            </div>
+            <input type="file" id="file" accept=".arc" hidden />
+            <div class="space"></div>
+            <button id="theme" data-icon="sun" title="Switch theme"></button>
+            <button id="compare" data-icon="layers" title="Pin this run and compare with the next">
+                Compare
+            </button>
+            <button id="export" data-icon="download">Export</button>
+        </header>
+        <main>
+            <aside>
+                <div class="bar">
+                    <button class="tab active" id="parameters" data-icon="sliders">
+                        Parameters
+                    </button>
+                    <button class="tab" id="code" data-icon="code">Source</button>
+                </div>
+                <div class="scroll" id="controls">
+                    <details open>
+                        <summary data-icon="sun">Environment</summary>
+                        <div id="environment"></div>
+                    </details>
+                    <details open>
+                        <summary data-icon="fan">Ventilation</summary>
+                        <div id="ventilation"></div>
+                    </details>
+                    <details open>
+                        <summary data-icon="alert">Fault injection</summary>
+                        <label>Fan outage<input type="checkbox" role="switch" id="fault" /></label>
+                        <div id="failure" hidden></div>
+                    </details>
+                    <details>
+                        <summary data-icon="clock">Experiment</summary>
+                        <div id="experiment"></div>
+                    </details>
+                </div>
+                <textarea
+                    id="source"
+                    hidden
+                    spellcheck="false"
+                    aria-label="Scenario source"
+                ></textarea>
+                <div class="actions">
+                    <div class="row">
+                        <button id="undo" data-icon="undo" title="Undo edit"></button
+                        ><button id="redo" data-icon="redo" title="Redo edit"></button
+                        ><span class="space"></span
+                        ><button data-icon="reset" id="reset">Defaults</button>
+                    </div>
+                    <button id="run" class="primary" data-icon="play">Run simulation</button>
+                </div>
+            </aside>
+            <section class="scene" aria-label="Greenhouse system">
+                <div class="bar">
+                    <h2 data-icon="cube">System view</h2>
+                    <div class="space"></div>
+                    <span id="state" role="status">Loading</span>
+                </div>
+                <div id="stage">
+                    <div id="model">
+                        <img
+                            src="greenhouse.png"
+                            draggable="false"
+                            alt="Illustration of the greenhouse and exhaust fan"
+                        />
+                        <svg viewBox="0 0 100 53.3" aria-hidden="true">
+                            <path d="M25 23V4L16 -5H8 M26 37L12 51H6 M86.5 18V5L94 -2H99" />
+                            <circle cx="25" cy="23" r=".85" fill="var(--orange)" />
+                            <circle cx="26" cy="37" r=".85" fill="var(--blue)" />
+                            <circle cx="86.5" cy="18" r=".85" id="pin" fill="var(--green)" />
+                        </svg>
+                        <span class="tag" id="air" data-icon="temp"></span>
+                        <span class="tag" id="rh" data-icon="drop"></span>
+                        <span class="tag" id="fan" data-icon="fan"></span>
+                    </div>
+                    <div id="zoom">
+                        <button data-icon="minus" title="Zoom out"></button
+                        ><button title="Fit view" id="fit">100%</button
+                        ><button data-icon="plus" title="Zoom in"></button>
+                    </div>
+                    <button id="expand" data-icon="expand" title="Toggle expanded view"></button>
+                </div>
+            </section>
+            <section class="inspect">
+                <div class="bar"><h2 data-icon="pulse">Inspector</h2></div>
+                <div id="readings"></div>
+            </section>
+            <section class="timeline">
+                <button id="first" data-icon="first" title="Rewind to start"></button>
+                <button id="prev" data-icon="prev" title="Previous minute (left arrow)"></button>
+                <button
+                    id="play"
+                    title="Play or pause (space)"
+                    class="primary"
+                    data-icon="play"
+                ></button>
+                <button id="next" data-icon="next" title="Next minute (right arrow)"></button>
+                <output id="time">00:00</output
+                ><input id="seek" aria-label="Simulation minute" type="range" min="0" value="0" />
+                <span id="end"></span>
+                <select
+                    id="speed"
+                    title="Simulated time per real second"
+                    aria-label="Playback speed"
+                >
+                    <option value="1">1 min/s</option>
+                    <option value="15">15 min/s</option>
+                    <option value="60" selected>1 hr/s</option>
+                    <option value="240">4 hr/s</option>
+                </select>
+            </section>
+            <section class="plots">
+                <div class="bar">
+                    <button class="active tab" data-icon="chart" id="signals">Signals</button>
+                    <button class="tab" data-icon="list" id="events">Event trace</button>
+                    <button class="tab" data-icon="table" id="results">Summary</button>
+                    <span class="space"></span>
+                    <span id="legend"></span>
+                </div>
+                <div id="graph">
+                    <canvas
+                        id="chart"
+                        aria-label="Temperature and humidity by minute. Use the timeline to inspect exact values."
+                    ></canvas>
+                    <div hidden id="tip"></div>
+                </div>
+                <div id="table" hidden></div>
+            </section>
+        </main>
+        <footer>
+            <span data-icon="chip">WebAssembly</span><span id="stats"></span
+            ><span class="space"></span><a href="source.zip" download>Source &amp; license</a>
+        </footer>
+        <div id="message" role="alert" hidden></div>
+        <dialog>
+            <div class="bar">
+                <h2>Export run</h2>
+                <span class="space"></span><button id="close" data-icon="x" title="Close"></button>
+            </div>
+            <p>Files reflect the last executed scenario.</p>
+            <button data-file="arc">Scenario · .arc</button>
+            <button data-file="csv">Signals · .csv</button>
+            <button data-file="trace">Event trace · .csv</button>
+            <button data-file="json">Experiment &amp; comparison · .json</button>
+        </dialog>
+    </body>
+</html>

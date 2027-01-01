@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "base": "e831a93be828701a4d52880634391d73c38df8f5",
+  "branch": "lab/greenhouse",
+  "milestone": "Greenhouse v1 local workflow",
+  "release": false,
+  "scenario": "arc.greenhouse/1",
+  "phases": [
+    {"id":0,"status":"baseline","evidence":["AUDIT.md","bench/README.md"]},
+    {"id":1,"status":"tested alternatives","evidence":["DESIGN.md","bench/queues.md"]},
+    {"id":2,"status":"bounded single-threaded kernel","remaining":["adaptive integration","portable checkpoints","precision selection"]},
+    {"id":3,"status":"probe, relay, delayed commands, thermal and humidity model, host GPIO bridge","remaining":["additional buses and devices","unit types","network links"]},
+    {"id":4,"status":"synthetic reference verified","examples":["scenarios/greenhouse.arc","scenarios/outage.arc"]},
+    {"id":5,"status":"greenhouse workspace","remaining":["component editor","saved layouts","command palette","other browser engines"]},
+    {"id":6,"status":"native, sanitizer, differential, Wasm and browser tests","remaining":["cross-OS validation","formal kernel model"]},
+    {"id":7,"status":"baseline and queue sweep","remaining":["parallel experiments","browser profiling","cost accounting"]},
+    {"id":8,"status":"pending","remaining":["PCBA","distributed IoT","PID plant","server thermal"]},
+    {"id":9,"status":"deferred","remaining":["isolated remote workers"]},
+    {"id":10,"status":"local build and documentation","remaining":["signed distribution","release evidence"]}
+  ],
+  "results": {
+    "normal":{"peak_mc":29120,"events":2881,"energy_j":4352400},
+    "outage":{"peak_mc":38462,"events":2883,"energy_j":3056400},
+    "cross_backend_cases":9,
+    "reverse_seeks":64809,
+    "analytical_frames":20167,
+    "world_bytes_x86_64":256,
+    "benchmark":"bench/world-controller.csv",
+    "scope":"Linux x86-64, GCC 14.2, Zig 0.13, Node 24, Chromium 156"
+  },
+  "commands":["make -C lab check gpio","make -C lab sanitize","make -C lab bench","make -C lab serve"],
+  "next":"Add a versioned second controller with identical native and Wasm execution. See CONTINUE.md."
+}
