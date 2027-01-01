@@ -12,6 +12,7 @@
   routing. The IoT scenario builds forwarding from handlers.
 - **Parallel execution of one world.** Sweeps are parallel; a world is serial.
 - **Two-way canvas for handlers.** They show as a mark; edit them as text.
+- **Wires can pass behind boxes** on the canvas. Move a box to see them.
 - **Browsers other than Chromium, and ARM,** have not been tested.
 
 ## Capability matrix

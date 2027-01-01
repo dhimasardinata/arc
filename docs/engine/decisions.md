@@ -61,3 +61,10 @@ ten years. *Cost:* more code of our own for lists, history and layout.
 A condition on a continuous value blames the last event that *changed* something
 feeding it. Blaming whoever triggered the recomputation named sensors that had
 merely looked.
+
+## 9. Solver error relative to each value's own size
+
+The first version had a floor of 1e-9 in the display unit, so the same model
+gave other results in `pF` than in `F`. The floor now follows the largest size
+each state has reached. *Cost:* eight more bytes per state in every snapshot, and
+snapshots and digests from before this change no longer match.

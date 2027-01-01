@@ -28,7 +28,7 @@ maintainer's approval, see `engine/CONTINUE.md`.
 | Damage | 3,000 mutated scenarios, 3,000 mutated snapshots | fuzz |
 | Limits | every bound stops with a message | resource exhaustion |
 | Platforms | stored digests of five scenarios on three toolchains | golden |
-| Review | 52 cases found by adversarial review, each now a test | regression |
+| Review | 52 checks for defects two adversarial reviews found in the engine | regression |
 | Page | 14 flows, including replaying a browser branch natively | end to end |
 | Documents | every scenario block on these pages runs | documentation |
 
