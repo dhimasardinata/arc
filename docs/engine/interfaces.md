@@ -17,7 +17,7 @@ failed, 2 for wrong usage. `--json` prints the report; `value` is SI, `shown` is
 in `unit`. Values given on the command line need the right unit.
 
 An `.arcrun` file holds the scenario, seed, exact changes and the digest: all
-that is needed to get the same run elsewhere.
+that is needed to get the same run elsewhere. The browser opens them too.
 
 ## Browser
 

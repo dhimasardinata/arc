@@ -59,7 +59,7 @@
         <div class="zoom" role="group" aria-label="Zoom"><button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-fit" title="Fit to view"><span id="zoom-level">100 %</span></button><button id="zoom-in" aria-label="Zoom in">+</button></div>
     </section>
     <section id="code-pane" role="tabpanel" aria-labelledby="tab-code">
-        <div id="editor"><div id="gutter" aria-hidden="true"></div><div class="text"><pre id="paint" aria-hidden="true"></pre><textarea id="code" aria-label="Scenario code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea></div></div>
+        <div id="editor"><div class="sheet"><div id="gutter" aria-hidden="true"><pre id="numbers"></pre><i id="bad-line" hidden></i></div><div class="text"><pre id="paint" aria-hidden="true"></pre><textarea id="code" aria-label="Scenario code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea></div></div></div>
     </section>
 </main>
 <div class="split y" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Lower panel height" data-name="bottom" data-axis="y" data-sign="-1" data-min="140" data-max="900"></div>
@@ -75,7 +75,7 @@
     </div>
     <div id="panel-scope" role="tabpanel" aria-labelledby="tab-scope">
         <div class="bar-row"><div id="legend" class="legend"></div><span id="cursor-info"></span><button id="scope-reset">Reset view</button></div>
-        <div class="canvas"><canvas id="scope" tabindex="0" role="img" aria-label="Signals over time. Arrow keys move the readout, plus and minus zoom, A and B set cursors, Enter rewinds there."></canvas><div id="readout" hidden></div><p id="scope-empty" class="hint" hidden>Choose signals in the Signals list.</p></div>
+        <div class="canvas"><canvas id="scope" tabindex="0" role="img" aria-label="Signals over time. Arrow keys move the readout, plus and minus zoom, A and B set cursors, Enter rewinds there."></canvas><div id="readout" hidden></div><div id="spoken" class="unseen" aria-live="polite"></div><p id="scope-empty" class="hint" hidden>Choose signals in the Signals list.</p></div>
     </div>
     <div id="panel-table" role="tabpanel" aria-labelledby="tab-table" hidden><div class="table" role="table" aria-label="Recorded values"><div id="table-head" class="tr head" role="row"></div><div id="table-rows" class="scroll"></div></div></div>
     <div id="panel-events" role="tabpanel" aria-labelledby="tab-events" hidden>

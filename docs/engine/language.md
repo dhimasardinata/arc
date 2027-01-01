@@ -25,7 +25,7 @@ alone, and adaptive RK45 everywhere else. `rk45` and `rk4` force one method.
 
 | Declaration | Meaning |
 | --- | --- |
-| `param k = 2 W/K in 0 W/K..9 W/K "help"` | Fixed during a run unless changed from outside. The range feeds sliders and is checked. |
+| `param k = 2 W/K in 0 W/K..9 W/K "help"` | Fixed during a run unless changed from outside. A value outside the range is refused. |
 | `let p = k * (a - b)` | A formula, always up to date |
 | `var n = 0` | Keeps its value until a handler assigns it |
 | `state x = 1 m rate v` | Integrated over time; handlers may also assign it |
@@ -51,7 +51,9 @@ Besides SI: `min h day degC rpm deg % ppm bar Wh Ah L B bps`.
 - over an array: `sum mean min max count`, as in `mean(node.level)`
 - random, only in handlers and initial values: `uniform(a, b) normal(mean, sd)
   exponential(mean) chance(p)`
-- `time`, `pi`, and `index` inside an array of parts
+  `chance` of 1 or more is always true
+- `time`, `pi`, and `index` inside an array of parts. An index `row[i]` drops any
+  fraction of `i`
 
 ## Handlers
 
@@ -101,7 +103,7 @@ link radio {
     latency 80 ms
     jitter 40 ms      # uniform extra delay, 0 to this
     loss 10 %         # may be a formula
-    queue 8           # waiting messages; more are dropped
+    queue 8           # longest wait, counted in messages of this size
     retry 2           # attempts after a loss
     timeout 200 ms    # before each retry
 }
@@ -110,6 +112,10 @@ var received = 0
 on seen { received += 1 }
 measure delivered [%] = final(radio.arrived / max(radio.sent, 1))
 ```
+
+A message is dropped when it would have to wait longer than `queue` times its own
+airtime. With messages of one size that is the number waiting; a small message
+behind a big one is dropped sooner.
 
 The assignments are evaluated when sending and applied on arrival. Up to four
 per message. `sent arrived lost dropped airtime` can be read.

@@ -128,7 +128,9 @@ struct Syntax {
     u32 last{};  // end of the previous token
     Str word{};
     double num{};
+    double raw{};  // the number as written, before its unit
     Unit unit{};
+    u32 seen{};  // header lines met so far
     Str unit_text{};
     u32 depth{};
 
@@ -229,6 +231,7 @@ struct Syntax {
     // A name or % directly after a number (one blank allowed) is its unit.
     void read_unit() noexcept
     {
+        raw = num;
         unit = Unit{};
         unit_text = Str{};
         u32 begin = at;
@@ -382,6 +385,11 @@ struct Syntax {
             return node;
         }
         if (take_if("-")) {
+            // `-5 degC` is five below zero, not the negative of 278.15 K.
+            if (tok == Tok::num && unit.shift != 0.0) {
+                num = -raw * unit.scale + unit.shift;
+                return primary();
+            }
             return make(Kind::neg, where, power());
         }
         if (take_if("not") || take_if("!")) {
@@ -862,12 +870,27 @@ struct Syntax {
     bool header() noexcept
     {
         constexpr Dim second{{0, 0, 2, 0, 0, 0, 0}};
+        constexpr Str once[] = {"scenario", "about", "seed", "run", "record", "solver"};
+        for (u32 i = 0U; i < 6U; ++i) {
+            if (is(once[i])) {
+                if ((seen & (1U << i)) != 0U) {
+                    fail(from, "there is already a `", word, "` line");
+                    return true;
+                }
+                seen |= 1U << i;
+            }
+        }
         if (take_if("scenario")) {
             title = want_text();
         } else if (take_if("about")) {
             about = want_text();
         } else if (take_if("seed")) {
-            seed = static_cast<u64>(want_num(Dim{}, "a whole number"));
+            const double value = want_num(Dim{}, "a whole number");
+            if (!(value >= 0.0 && value <= 9007199254740992.0) || value != math::floor(value)) {
+                fail(last, "the seed must be a whole number between 0 and 2^53");
+                return true;
+            }
+            seed = static_cast<u64>(value);
         } else if (take_if("run")) {
             span = want_num(second, "a duration such as `24 h`");
         } else if (take_if("record")) {
@@ -948,7 +971,7 @@ struct Syntax {
             blank();
         }
         if (sample == 0.0) {
-            sample = span / 500.0;
+            sample = most(span / 500.0, 1e-9);
         }
         if (!fault.set && !(span >= 1e-9 && span <= 9e9)) {
             fail(0U, "the run length must lie between 1 ns and 9e9 s");

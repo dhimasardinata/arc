@@ -20,16 +20,24 @@ disturbs them.
 | Solver | Method | Used |
 | --- | --- | --- |
 | closed form | `x' = a x + b` with constant a, b between events | `auto`, state alone in its island |
-| `rk45` | Dormand–Prince 5(4), adaptive, error per step ≤ `tol` | `auto` otherwise |
+| `rk45` | Dormand–Prince 5(4), adaptive, error per step ≤ `tol` of the value | `auto` otherwise |
 | `rk4` | classical, fixed `step` | on request |
 
 A rate that jumps (`x > 1 ? a : b`) is stepped across at a resolution of
 1e-9 × `step`; that step does not meet `tol`, its error is bounded by the jump
-times that resolution.
+times that resolution. A pulse in a rate that is shorter than a step can be skipped
+entirely: `time > 1801 s and time < 1803 s` may never be looked at. Switch a `var`
+with `at` instead, which the solver cannot miss.
+
+`tol` is relative to the value itself. Only what is a million times smaller than
+the largest the value has been in this run is solved less carefully.
 
 **Crossings.** `when` on a continuous value looks ahead by at most `step` and
 bisects to `tol × step`. A condition that turns true and false again *within*
 one look-ahead is missed. Choose `step` below the shortest pulse that matters.
+
+A look-ahead that runs into trouble, such as a value that blows up, stops short
+of it. The run fails only if nothing intervenes before that moment.
 
 **Algebraic loops** are refused at compile time. Break one with a state.
 

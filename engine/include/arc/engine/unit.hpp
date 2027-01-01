@@ -31,7 +31,8 @@ struct Dim {
 {
     Dim out{};
     for (u32 i = 0U; i < 7U; ++i) {
-        out.half[i] = static_cast<signed char>(a.half[i] + sign * b.half[i]);
+        // Saturates: an absurd power must not wrap around to a plain number.
+        out.half[i] = static_cast<signed char>(least(127, most(-127, a.half[i] + sign * b.half[i])));
     }
     return out;
 }

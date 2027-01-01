@@ -322,7 +322,7 @@ bool book(World& w, const std::vector<Poke>& pokes, std::string& why)
             return false;
         }
         if (!w.resolve(view(poke.name), symbol, element) || !w.poke(symbol, element, poke.value, poke.at)) {
-            why = "arc-sim: `" + poke.name + "` cannot be changed during a run\n";
+            why = "arc-sim: `" + poke.name + "` cannot be changed during a run, or the value is out of range\n";
             return false;
         }
     }

@@ -11,12 +11,17 @@ let about;
 let end = 0;
 let changes = []; // {name, value, at}: at in ns, as the engine booked it
 let points = []; // {t, image, count}: count = changes already booked
-let pointEvery = 1;
+let pointEvery = 1; // ns
+let over = false; // the run reached its end or stopped itself
 let goal = null; // {until, pace, from, began}
 let slice = 400;
-let wall = 0;
+let wall = 0; // ms in the engine, over every replay
+let handled = 0; // handler runs in that time
+let covered = 0; // simulated seconds in that time
 let saveMs = 0;
 let rewindMs = 0;
+
+const ns = (t) => Math.round(t * 1e9); // whole nanoseconds, as the engine counts
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -72,6 +77,7 @@ function book(change) {
 // Returns to the nearest rewind point at or before `t`.
 function back(t) {
     const begin = performance.now();
+    over = false;
     const point = points.filter((p) => p.t <= t && p.count <= changes.length).at(-1) ?? points[0];
     const at = e.arc_take(point.image.length);
     view(at, point.image.length).set(point.image);
@@ -103,9 +109,12 @@ function report(more = {}) {
             notes: say(e.arc_notes),
             now: e.arc_now(world),
             report: say(e.arc_report),
+            ended: over,
             changes,
             stats: {
                 wall,
+                handled,
+                covered,
                 saveMs,
                 rewindMs,
                 evals: e.arc_evals(world),
@@ -123,25 +132,30 @@ function report(more = {}) {
 // Runs for up to `ms` of real time. Returns the engine's status.
 function work(until, ms) {
     const begin = performance.now();
+    const from = e.arc_now(world);
+    const ran = e.arc_events(world);
+    const last = ns(until);
     let status = 0;
     for (;;) {
-        const now = e.arc_now(world);
-        const next = (Math.floor(now / pointEvery + 1e-9) + 1) * pointEvery;
-        const stop = Math.min(until, next);
+        const next = (Math.floor(ns(e.arc_now(world)) / pointEvery + 1e-9) + 1) * pointEvery;
+        const target = Math.min(last, next);
+        const stop = target / 1e9;
         const lap = performance.now();
         status = e.arc_run(world, stop, slice);
         const took = performance.now() - lap;
         if (status === 2) {
             slice = took < 2 ? slice * 2 : took > 8 ? Math.max(1, slice >> 1) : slice;
         }
-        if (status === 0 && stop === next && (points.at(-1)?.t ?? -1) < stop) {
+        if (status === 0 && target === next && (points.at(-1)?.t ?? -1) < stop) {
             mark();
         }
-        if (status >= 3 || status === 1 || (status === 0 && stop >= until) || performance.now() - begin >= ms) {
+        if (status >= 3 || status === 1 || (status === 0 && target >= last) || performance.now() - begin >= ms) {
             break;
         }
     }
     wall += performance.now() - begin;
+    handled += e.arc_events(world) - ran;
+    covered += e.arc_now(world) - from;
     return status;
 }
 
@@ -163,12 +177,13 @@ loop.port1.onmessage = () => {
         const target = paced ? Math.min(goal.until, goal.from + ((performance.now() - goal.began) / 1000) * goal.pace) : goal.until;
         const status = work(target, 28);
         const now = e.arc_now(world);
-        const done = status >= 3 || now >= goal.until;
+        const done = status >= 3 || (status === 0 && ns(now) >= ns(goal.until));
+        over = done && (status === 3 || (status === 0 && ns(now) >= ns(end)));
         const seeking = goal.seeking;
         if (done) {
             goal = null;
         }
-        report({ playing: !done, ended: now >= end, failed: status === 4, seeking });
+        report({ playing: !done, failed: status === 4, seeking });
         if (!done) {
             wake(paced ? 12 : 0);
         }
@@ -196,7 +211,8 @@ const handlers = {
         key = m.key;
         changes = [];
         points = [];
-        wall = 0;
+        wall = handled = covered = 0;
+        over = false;
         const begin = performance.now();
         const fault = openWorld(m.source, m.sets, m.seed);
         if (fault) {
@@ -206,9 +222,14 @@ const handlers = {
         }
         about = say(e.arc_describe);
         end = m.until ?? about.span;
-        pointEvery = end / marks;
+        pointEvery = Math.max(1, Math.round((end * 1e9) / marks));
         e.arc_trace(world, m.trace ? 1 : 0);
         mark();
+        // Changes recorded with an opened run are booked before it starts.
+        for (const change of m.changes ?? []) {
+            const at = book(change);
+            at >= 0 && changes.push({ ...change, at });
+        }
         postMessage({ type: "opened", key, about, ms: performance.now() - begin });
         report({ playing: false });
     },
@@ -223,7 +244,8 @@ const handlers = {
     step() {
         goal = null;
         const status = e.arc_run(world, end, 1);
-        report({ playing: false, ended: status === 0, failed: status === 4 });
+        over = status === 0 || status === 3;
+        report({ playing: false, failed: status === 4 });
     },
     seek({ t }) {
         if (t < e.arc_now(world)) {
@@ -236,8 +258,7 @@ const handlers = {
     change({ name, value }) {
         goal = null;
         const now = e.arc_now(world);
-        const ns = now * 1e9;
-        const kept = changes.filter((c) => c.at <= ns + 0.5);
+        const kept = changes.filter((c) => c.at <= ns(now) + 0.5);
         if (kept.length < changes.length) {
             changes = kept;
             back(now);
@@ -246,12 +267,13 @@ const handlers = {
             rows();
         }
         points = points.filter((p) => p.t <= now && p.count <= changes.length);
+        over = false;
         const change = { name, value, at: -1 };
         change.at = book(change);
         if (change.at >= 0) {
             changes.push(change);
         }
-        report({ playing: false, branched: now });
+        report({ playing: false, branched: now, refused: change.at < 0 ? name : undefined });
     },
     trace({ on }) {
         e.arc_trace(world, on ? 1 : 0);

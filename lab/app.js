@@ -101,8 +101,9 @@ function drawClock() {
     $("#span").textContent = `of ${fmtTime(S.about.span)}`;
     const line = $("#timeline");
     if (document.activeElement !== line || !line.matches(":active")) {
-        line.value = Math.round((S.now / S.about.span) * 10000);
+        line.value = Math.round((S.now / span()) * 10000);
     }
+    line.disabled = !ready();
     line.setAttribute("aria-valuetext", fmtTime(S.now));
     const state = S.fault ? "Does not compile" : S.report?.status === "failed" ? "Failed" : S.playing ? "Running" : S.ended ? "Finished" : S.now ? "Paused" : "Ready";
     $("#state").textContent = state;
@@ -125,7 +126,7 @@ function drawMarks() {
         return;
     }
     el.key = key;
-    fill(el, items.map((m) => h(`i.${m.kind}`, { style: `left:${(100 * m.t) / S.about.span}%`, title: `${fmtTime(m.t)}  ${m.text}` })));
+    fill(el, items.map((m) => h(`i.${m.kind}`, { style: `left:${(100 * m.t) / span()}%`, title: `${fmtTime(m.t)}  ${m.text}` })));
 }
 
 // ---- export and import ---------------------------------------------------
@@ -137,7 +138,7 @@ function manifest() {
     const lines = ["arcrun 1", `engine ${S.report.engine}`, `seed ${S.report.seed}`, `until ${hex(S.report.time)}`];
     S.sets && lines.push(...S.sets.split("\n").map((l) => `set ${l}`));
     lines.push(...S.changes.map((c) => `poke ${Math.round(c.at)} ${c.name}=#${hex(c.value)}`), `digest ${S.report.digest}`, "---");
-    return `${lines.join("\n")}\n${S.source}`;
+    return `${lines.join("\n")}\n${S.compiled}`;
 }
 
 function traceCsv() {
@@ -168,6 +169,7 @@ async function openFile(file) {
     const text = (await file.text()).replaceAll("\r\n", "\n");
     let source = text;
     let sets = [];
+    const preset = [];
     let seed = null;
     if (text.startsWith("arcrun 1\n")) {
         const cut = text.indexOf("\n---\n");
@@ -180,11 +182,16 @@ async function openFile(file) {
         sets = head.filter((l) => l.startsWith("set ")).map((l) => l.slice(4));
         seed = Number(head.find((l) => l.startsWith("seed "))?.slice(5) ?? NaN);
         seed = Number.isSafeInteger(seed) ? seed : null;
-        if (head.some((l) => l.startsWith("poke "))) {
-            toast("Opened without its mid-run changes; replay them with arc-sim replay");
+        for (const line of head.filter((l) => l.startsWith("poke "))) {
+            const [, at, name, bits] = line.match(/^poke (\d+) ([^=]+)=#([0-9a-f]{16})$/) ?? [];
+            if (!name) {
+                toast("This .arcrun file is damaged");
+                return;
+            }
+            preset.push({ at: Number(at), name, value: unhex(bits) });
         }
     }
-    openProject({ id: `p${Date.now().toString(36)}`, name: file.name.replace(/\.\w+$/, ""), source }, sets.join("\n"), seed);
+    openProject({ id: `p${Date.now().toString(36)}`, name: file.name.replace(/\.\w+$/, ""), source, sets: sets.join("\n"), seed, preset });
     saveProject();
 }
 
@@ -214,7 +221,7 @@ const commands = [
     { name: "Export this run for replay (.arcrun)", run: () => needsRun() || download(`${fileName()}.arcrun`, manifest()) },
     { name: "Export trace (.csv)", run: () => needsRun() || download(`${fileName()}.csv`, traceCsv(), "text/csv") },
     { name: "Export report (.json)", run: () => needsRun() || download(`${fileName()}-report.json`, JSON.stringify({ ...S.report, changes: S.changes }, null, 1), "application/json") },
-    { name: "Export sweep (.csv)", run: () => (sweep.results.length ? download(`${fileName()}-sweep.csv`, sweepCsv(), "text/csv") : toast("Run a sweep first")) },
+    { name: "Export sweep (.csv)", run: () => (sweep.results.length && sweep.project === S.project.id ? download(`${fileName()}-sweep.csv`, sweepCsv(), "text/csv") : toast("Run a sweep first")) },
     { name: "Switch light or dark", run: flipTheme },
 ];
 
@@ -243,6 +250,7 @@ function drawPalette() {
     ];
     palette.list = all.filter((c) => wanted.every((w) => c.name.toLowerCase().includes(w))).slice(0, 60);
     palette.at = 0;
+    $("#palette-text").setAttribute("aria-activedescendant", "cmd-0");
     fill(
         $("#palette-list"),
         palette.list.map((c, i) => h("li", { role: "option", id: `cmd-${i}`, "aria-selected": i === 0, onclick: () => choose(i) }, h("span", {}, c.name), c.keys && h("kbd", {}, c.keys))),
@@ -279,6 +287,9 @@ function startCommands() {
         const command = commands.find((c) => c.keys === key) ?? (key === "Ctrl+Y" ? { run: redo } : null);
         // In other text fields Ctrl+Z belongs to the field.
         const field = event.target.matches?.("input[type=text],input[type=number],input[type=search]");
+        if ($("#palette").open) {
+            return;
+        }
         if (command && !(field && /^Ctrl\+(Shift\+)?[ZY]$|Backspace$/.test(key)) && !(event.target.id === "code" && key === "Ctrl+Backspace")) {
             event.preventDefault();
             command.run();
@@ -331,6 +342,7 @@ async function start() {
         const seed = text === "" ? null : Number(text);
         if (seed !== null && (!Number.isSafeInteger(seed) || seed < 0)) {
             toast("A seed is a whole number from 0");
+            event.target.value = S.seed ?? "";
             return;
         }
         S.seed = seed;
@@ -359,6 +371,7 @@ async function start() {
     });
     $("#title").addEventListener("change", (event) => {
         const name = event.target.value.trim() || "Untitled";
+        event.target.value = name;
         own();
         S.project.name = name;
         saveProject();
@@ -395,8 +408,8 @@ async function start() {
     on("tab runs", drawRuns);
     on("sweep project tab", drawSweep);
     openSide("projects");
-    show("system");
     openTab("scope");
+    show("system");
     try {
         await engine.boot();
     } catch (error) {

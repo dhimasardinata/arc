@@ -204,6 +204,8 @@ struct Symbol {
     u32 next{none};   // next symbol in the scope
     Dim dim{};
     Str unit{};
+    double low{-math::inf};  // declared range of a parameter
+    double high{math::inf};
     bool ready{};
     bool busy{};
     bool fixed{};  // shaped the program: changing it needs a rebuild
@@ -353,9 +355,8 @@ struct Program {
     u32 draws{};
     Vec<Cluster> clusters{};
     Vec<u32> state_off{};
-    Vec<double> state_floor{};  // magnitude below which error is not chased
-    Vec<u32> home{};            // slot -> island, for states
-    Vec<u32> member_at{};       // island -> members (CSR)
+    Vec<u32> home{};       // slot -> island, for states
+    Vec<u32> member_at{};  // island -> members (CSR)
     Vec<Member> members{};
     Vec<u32> watch_at{};  // slot -> readers (CSR); high bit marks a guard
     Vec<u32> watchers{};

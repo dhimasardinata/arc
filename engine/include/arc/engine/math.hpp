@@ -36,7 +36,10 @@ inline constexpr double inf = __builtin_inf();
 
 [[nodiscard]] constexpr double round(const double x) noexcept
 {
-    return x < 0.0 ? -floor(0.5 - x) : floor(x + 0.5);
+    // Adding 0.5 first would round twice; the distance to the floor is exact.
+    const double down = floor(abs(x));
+    const double out = abs(x) - down >= 0.5 ? down + 1.0 : down;
+    return x < 0.0 ? -out : out;
 }
 
 // Floored modulo: the result takes the sign of y.
@@ -224,6 +227,10 @@ inline constexpr double inf = __builtin_inf();
     }
     if (x == 0.0) {
         return y > 0.0 ? 0.0 : inf;
+    }
+    if (x < 0.0 && floor(y) == y) {
+        const double size = exp(y * log(-x));
+        return mod(y, 2.0) == 1.0 ? -size : size;
     }
     return exp(y * log(x));
 }

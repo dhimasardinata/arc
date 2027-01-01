@@ -27,6 +27,12 @@ inline void* operator new(size_t, void* where, Here) noexcept
 namespace {
 
 // `name=value` lines; a value is `30 degC` or `#` and 16 hex digits of a double.
+// Whole part of a count from outside; anything too large means no limit.
+u64 count(const double x) noexcept
+{
+    return x < 1.8e19 ? static_cast<u64>(x) : ~u64{0U};
+}
+
 bool apply_sets(Session& s, const Str sets) noexcept
 {
     u32 at = 0U;
@@ -39,6 +45,10 @@ bool apply_sets(Session& s, const Str sets) noexcept
         while (split < end && sets.ptr[split] != '=') {
             ++split;
         }
+        if (split == end && end != at) {
+            s.program.syntax.fail(0U, "expected `name=value`, got `", Str{sets.ptr + at, end - at}, "`");
+            return false;
+        }
         if (split != end) {
             const Str name{sets.ptr + at, split - at};
             const Str raw{sets.ptr + split + 1U, end - split - 1U};
@@ -49,6 +59,10 @@ bool apply_sets(Session& s, const Str sets) noexcept
                 u64 word = 0U;
                 for (u32 i = 1U; i < 17U; ++i) {
                     const char c = raw.ptr[i];
+                    if (!digit(c) && !((c | 32) >= 'a' && (c | 32) <= 'f')) {
+                        s.program.syntax.fail(0U, "cannot read the value `", raw, "`");
+                        return false;
+                    }
                     word = (word << 4U) | static_cast<u64>(digit(c) ? c - '0' : (c | 32) - 'a' + 10);
                 }
                 value = real(word);
@@ -92,9 +106,9 @@ ARC_API Session* arc_open(const char* source, const u32 size, const char* sets, 
     if (apply_sets(*s, Str{sets, sets_size}) && compile(s->program, Str{source, size})) {
         Limits limits{};
         if (max_work > 0.0) {
-            limits.work = static_cast<u64>(max_work);
+            limits.work = count(max_work);
         }
-        const u64 chosen = seed < 0.0 ? s->program.syntax.seed : static_cast<u64>(seed);
+        const u64 chosen = seed >= 0.0 ? count(seed) : s->program.syntax.seed;
         s->world = ::new (take(sizeof(World)), Here{}) World{s->program, chosen, limits};
         s->world->chatty = (flags & 1U) != 0U;
     }
@@ -156,9 +170,9 @@ ARC_API void arc_report(Session* s)
 // Returns a Status: 0 ok, 1 drain rows, 2 budget used, 3 stopped, 4 failed.
 ARC_API u32 arc_run(Session* s, const double until, const double budget)
 {
-    const double top = until < 0.0 ? 0.0 : until > 9e9 ? 9e9
-                                                       : until;
-    return static_cast<u32>(s->world->run(nanos(top), budget <= 0.0 ? ~u64{0U} : static_cast<u64>(budget)));
+    const double top = !(until >= 0.0) ? 0.0 : until > 9e9 ? 9e9
+                                                           : until;
+    return static_cast<u32>(s->world->run(nanos(top), budget > 0.0 ? count(budget) : ~u64{0U}));
 }
 
 ARC_API double arc_now(const Session* s)
@@ -193,7 +207,7 @@ ARC_API double arc_poke(Session* s, const char* name, const u32 size, const doub
     u32 symbol = 0U;
     u32 element = 0U;
     World& w = *s->world;
-    if (at > 9e18 || !w.resolve(Str{name, size}, symbol, element)) {
+    if (!(at <= 9e18) || !w.resolve(Str{name, size}, symbol, element)) {
         return -1.0;
     }
     const i64 when = at < 0.0 ? w.core.now + (w.core.begun != 0U ? 1 : 0) : static_cast<i64>(at);

@@ -13,13 +13,13 @@
     --bad: #b8262a;
     --bad-bg: #fdf0ef;
     --series-1: #257de0;
-    --series-2: #f47230;
-    --series-3: #00b894;
-    --series-4: #f2a600;
-    --series-5: #ee7fac;
+    --series-2: #d95f1e;
+    --series-3: #009a7b;
+    --series-4: #b07a00;
+    --series-5: #d9578b;
     --series-6: #008a17;
     --series-7: #6a4ce2;
-    --series-8: #ec4647;
+    --series-8: #d93a3b;
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
     --side: 214px;
@@ -56,7 +56,7 @@
 html, body { height: 100%; margin: 0; }
 body {
     display: grid;
-    grid-template: "head head head head head" auto "time time time time time" auto "side s1 main s3 right" minmax(0, 1fr) "side s1 s2 s3 right" 5px "side s1 bottom s3 right" var(--bottom) / var(--side) 5px minmax(0, 1fr) 5px var(--right);
+    grid-template: "head head head head head" auto "time time time time time" auto "side s1 main s3 right" minmax(0, 1fr) "side s1 s2 s3 right" 5px "side s1 bottom s3 right" min(var(--bottom), 64vh) / var(--side) 5px minmax(0, 1fr) 5px var(--right);
     background: var(--bg);
     color: var(--ink);
     font: 13px/1.45 var(--sans);
@@ -170,10 +170,13 @@ body[data-main="system"] #code-pane, body[data-main="code"] #system { display: n
 .wire:hover, .wire.hot { stroke: var(--accent); opacity: 1; }
 .wire.ghost { stroke-dasharray: 5 4; opacity: 1; stroke: var(--accent); pointer-events: none; }
 
-#editor { display: flex; height: 100%; overflow: auto; font: 13px/19px var(--mono); background: var(--canvas); }
+#editor { height: 100%; overflow: auto; font: 13px/19px var(--mono); background: var(--canvas); }
 #gutter { position: sticky; left: 0; z-index: 1; flex: none; text-align: right; color: var(--ink-2); background: var(--canvas); padding: 8px 8px 8px 4px; box-sizing: content-box; }
-#gutter span { display: block; }
-#gutter .bad { color: var(--on-accent); background: var(--bad); }
+/* As tall as the text, so that one element scrolls everything. */
+.sheet { display: flex; min-height: 100%; width: max-content; min-width: 100%; }
+#numbers { margin: 0; font: inherit; }
+#bad-line { position: absolute; left: 0; width: 4px; height: 19px; background: var(--bad); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #editor .text { position: relative; flex: 1; min-width: max-content; }
 #paint, #code { margin: 0; padding: 8px 24px 40px 8px; font: inherit; white-space: pre; tab-size: 4; letter-spacing: 0; }
 #paint { pointer-events: none; min-height: 100%; }
@@ -204,6 +207,8 @@ input::-webkit-inner-spin-button { display: none; }
 .values .entry { width: auto; padding: 2px 4px; color: var(--ink-2); }
 .values .entry[aria-pressed="true"] { color: var(--accent); text-decoration: underline; }
 .values b { font-weight: 400; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.why { color: var(--bad); margin: 0 0 8px; overflow-wrap: anywhere; }
+.why .link { color: inherit; }
 .measure { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
 .measure span { color: var(--ink-2); }
 .measure b { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -221,6 +226,7 @@ input::-webkit-inner-spin-button { display: none; }
 .legend { display: flex; gap: 4px 14px; flex-wrap: wrap; flex: 1; color: var(--ink); }
 .legend span, .legend button { display: inline-flex; align-items: center; gap: 6px; }
 .legend button { border: 0; padding: 0; min-height: 20px; background: none; }
+#panel-scope { overflow-y: auto; }
 #panel-scope, #panel-events, #panel-sweep, #panel-table { display: flex; flex-direction: column; }
 #cursor-info { font-variant-numeric: tabular-nums; white-space: pre-wrap; }
 .canvas { position: relative; flex: 1; min-height: 0; }

@@ -265,6 +265,9 @@ function pinAll() {
 }
 
 function connect(path, node, inputName) {
+    if (!inStep()) {
+        return;
+    }
     const input = node.inputs.find((i) => i.name === inputName);
     if (node.kind !== "use" || !input) {
         toast("Connect to an input of a part; formulas are edited in the code");
@@ -281,6 +284,9 @@ function connect(path, node, inputName) {
 }
 
 function removeItem(name) {
+    if (!inStep()) {
+        return;
+    }
     const item = S.about?.items.find((i) => i.name === name);
     if (item) {
         S.selected = null;
@@ -291,6 +297,9 @@ function removeItem(name) {
 }
 
 function duplicateItem(name) {
+    if (!inStep()) {
+        return;
+    }
     const item = S.about?.items.find((i) => i.name === name);
     if (!item) {
         return;
@@ -419,6 +428,8 @@ function startDiagram() {
             emit("layout");
         } else if (event.key === "Delete" || event.key === "Backspace") {
             removeItem(node.name);
+        } else if (event.key === " ") {
+            select(node.name);
         } else if (event.key === "Enter") {
             show("code");
             jumpTo(node.item.line);

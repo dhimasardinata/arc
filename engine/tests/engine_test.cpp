@@ -675,6 +675,94 @@ void test_damage(const std::string& root)
     check(!s.w->restore(image.ptr, image.len / 2U) && !s.w->restore(image.ptr, 3U), "truncated snapshots are refused");
 }
 
+// Every case here was found by review after the first version passed its tests.
+void test_regress()
+{
+    const auto measure = [](const std::string& source, const u32 at, const std::string& sets = {}) {
+        auto p = std::make_unique<Program>();
+        if (const size_t cut = sets.find('='); cut != std::string::npos) {
+            override_with(*p, Str{sets.c_str(), static_cast<u32>(cut)}, std::stod(sets.substr(cut + 1U)));
+        }
+        if (!compile(*p, view(source))) {
+            check(false, text(p->syntax.fault.text));
+            return 0.0;
+        }
+        World w{*p, p->syntax.seed, Limits{.work = 400000000U}};
+        const Status end = w.run(nanos(p->syntax.span));
+        check(end != Status::failed, text(w.why));
+        return w.v[w.slot_of(p->measures[at].symbol, 0U)];
+    };
+    const auto near = [](const double got, const double want, const double slack, const char* what) {
+        check(std::fabs(got - want) <= slack * std::fabs(want), std::string(what) + ": got " + std::to_string(got) + ", want " + std::to_string(want));
+    };
+    const auto refused = [](const std::string& source, const char* want) {
+        Program p{};
+        check(!compile(p, view(source)) && text(p.syntax.fault.text).find(want) != std::string::npos, std::string(want) + ": " + text(p.syntax.fault.text));
+    };
+    const auto breaks = [](const std::string& source, const char* want, const u64 work = ~u64{0U}) {
+        Program p{};
+        check(compile(p, view(source)), text(p.syntax.fault.text));
+        World w{p, 1U, Limits{.work = work}};
+        check(w.run(nanos(p.syntax.span)) == Status::failed && text(w.why).find(want) != std::string::npos, std::string(want) + ": " + text(w.why));
+    };
+
+    // Links: a backlog of centuries.
+    breaks("run 10 s\nvar n = 0\nlink l { rate 1 bps }\nevery 1 s { send l 4.4e9 bit { n = 1 } }", "pile up");
+    // Faults last as long as they say, whatever their start.
+    const std::string faults = "run 100 s\npart P { fault f at uniform(10 s, 40 s) for 5 s\nstate up = 0 s rate f }\nuse p[20] = P()\n";
+    near(measure(faults + "measure stuck = final(sum(p.f) + 1)", 0U), 1.0, 0.0, "no fault sticks");
+    near(measure(faults + "measure up = final(sum(p.up))", 0U), 100.0, 1e-6, "fault duration");
+    // Changing an element's index parameter rewires the model.
+    const std::string rows = "run 10 s\npart N { param src = 0\nstate x = 1 rate 0 / 1 s\nstate y = 0 rate (row[src].x - y) / 1 s }\nuse row[3] = N()\nat 1 s { row[2].x = 100 }\nmeasure y = final(row[0].y)";
+    near(measure(rows, 0U, "row[0].src=2"), 100.0 - 99.0 * std::exp(-9.0) - std::exp(-10.0), 1e-5, "override of an index");
+    // Looking ahead must not fail a run that never gets there.
+    near(measure("run 10 s\nstate x = 1 rate x * x / 1 s\nat 0.5 s { x = 0 }\nvar seen = 0\nwhen x > 100 { seen = 1 }\nmeasure m = final(x + 1)", 0U), 1.0, 0.0, "blow-up averted by an event");
+    near(measure("run 10 s\nvar n = 0\nstate x = 1 rate x * x / 1 s\nwhen x > 5 { x = 1\nn += 1 }\nmeasure m = final(n)", 0U), 12.0, 0.0, "integrate and fire");
+    breaks("run 10 s\nstate x = 1 rate x * x / 1 s\nvar n = 0\nwhen x < 0 { n = 1 }", "finite");
+    // Small values are solved as carefully as large ones.
+    const std::string small = "run 10 s\nrecord every 1 s\nstate qa = 10e-9 C rate (qb - qa) / 1 s - qa / 1 s\nstate qb = 0 C rate (qa - qb) / 1 s - qb / 1 s\nmeasure a = final(qa)\nmeasure b = final(qb)";
+    near(measure(small, 0U), 5e-9 * (std::exp(-10.0) + std::exp(-30.0)), 1e-3, "small value a");
+    near(measure(small, 1U), 5e-9 * (std::exp(-10.0) - std::exp(-30.0)), 1e-3, "small value b");
+    near(measure("run 10 s\nstate a = 0 rate 1 / 1 s\nstate b = 0 rate (a + 0 * c) / 1 s\nstate c = 0 rate b / 1 s\nmeasure m = final(c)", 0U), 1000.0 / 6.0, 1e-6, "chain from rest");
+    near(measure("run 1 min\nstate x = 1 rate -x / 1 s\nmeasure m = final(x)", 0U), std::exp(-60.0), 1e-12, "deep decay");
+    near(measure("run 1 min\nstate x = 1 rate (2e-9 - x) / 1 s\nmeasure m = final(x)", 0U), 2e-9, 1e-12, "decay to a small level");
+    // Work is bounded inside one long integration, and while compiling.
+    breaks("run 9e9 s\nsolver rk45 step 1 ns\nstate x = 0 rate 1 / 1 s\nmeasure m = final(x)", "compute limit", 1000000U);
+    std::string tower = "param a0 = 1\n";
+    for (u32 i = 1U; i <= 40U; ++i) {
+        tower += "let a" + std::to_string(i) + " = a" + std::to_string(i - 1U) + " + a" + std::to_string(i - 1U) + "\n";
+    }
+    near(measure("run 1 s\n" + tower + "state x = 0 rate a40 / 1 s\nmeasure m = final(x)", 0U), 1099511627776.0, 1e-9, "tower of lets");
+    {
+        Program p{};
+        p.syntax.limits.edges = 1000000U;
+        check(!compile(p, view(tower + "part R { state q = 0 rate 1 / 1 s }\nuse r[2] = R()\nvar n = 0\nwhen r[a40 * 0].q > 1 { n = 1 }")), "a tower in an index is refused");
+    }
+    near(measure("run 100 ns\nvar n = 0\nevery 10 ns { n += 1 }\nmeasure m = final(n)", 0U), 11.0, 0.0, "a run of 100 ns");
+    near(measure("run 1 s\nparam t = -5 degC in -40 degC..50 degC\nmeasure m = final(t)", 0U), 268.15, 1e-15, "below zero Celsius");
+    near(measure("run 1 s\npart R { state x = 0 rate count(row) / 1 s }\nuse row[3] = R()\nmeasure m = final(row[0].x)", 0U), 3.0, 1e-12, "count in a rate");
+    near(measure("run 1 s\nvar x = (-1) ^ 65\nmeasure m = final(x)", 0U), -1.0, 1e-12, "odd power of a negative");
+    check(math::round(0.49999999999999994) == 0.0 && math::round(4503599627370497.0) == 4503599627370497.0 && math::round(-2.5) == -3.0 && math::round(2.5) == 3.0, "rounding");
+    // Nonsense is refused, not interpreted.
+    refused("seed 1e30", "seed");
+    refused("seed 1.7", "seed");
+    refused("run 1 s\nrun 2 s", "already");
+    refused("link l { loss 0\nloss 1 }", "twice");
+    refused("part P { in x }\nuse p = P(x = 1, x = 2)", "twice");
+    breaks("param k = 50 in 0..9", "range");
+    breaks("var x = 0\nat 1 s { x = exponential(-3) }", "negative");
+    breaks("var x = 0\nat 1 s { x = normal(0, -4) }", "negative");
+    {
+        Program p{};
+        check(compile(p, "run 1 s\nparam k = 5 in 0..9\nfault f"), "ranges");
+        World w{p, 1U};
+        u32 symbol = 0U;
+        u32 item = 0U;
+        check(w.resolve("k", symbol, item) && !w.poke(symbol, item, 50.0, 1) && w.poke(symbol, item, 9.0, 1), "a change outside the range is refused");
+        check(w.resolve("f", symbol, item) && !w.poke(symbol, item, 7.5, 1) && w.poke(symbol, item, 1.0, 1), "a fault is 0 or 1");
+    }
+}
+
 // Overrides obey the same unit rules as the language.
 void test_override()
 {
@@ -759,6 +847,7 @@ int main(int argc, char** argv)
         {"damage", [&] { test_damage(root); }},
         {"override", test_override},
         {"cause", test_cause},
+        {"regress", test_regress},
         {"report", test_report},
     };
     for (const auto& [name, body] : groups) {

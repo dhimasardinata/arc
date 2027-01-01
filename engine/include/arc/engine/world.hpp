@@ -103,6 +103,7 @@ struct World {
     Vec<double> pace{};  // island -> next step the solver will try
     Vec<i64> reach{};    // island -> how far its next look-ahead goes
     Vec<u32> stamp{};    // island -> version of its pending plan
+    Vec<double> peak{};  // state -> largest magnitude so far, island by island
     Vec<u32> blame{};    // island -> last event that changed its course
     Vec<u8> level{};     // guard -> last value of its condition
     Vec<i64> busy{};     // link -> time its transmitter is free
@@ -118,6 +119,7 @@ struct World {
     Text why{};
 
     // Scratch.
+    Vec<u32> peak_at{};  // island -> its first entry in `peak`
     Vec<double> regs{};
     Vec<double> work_x{};
     Vec<double> work_k{};
@@ -167,6 +169,13 @@ struct World {
         regs.resize(p.regs * 3U + 1U, 0.0);
         work_x.resize(p.widest * 2U + 1U, 0.0);
         work_k.resize(p.widest * 7U + 1U, 0.0);
+        peak_at.resize(p.islands() + 1U, 0U);
+        for (u32 i = 0U; i < p.islands(); ++i) {
+            u32 count = 0U;
+            each_state(i, [&](const double, const u32) { ++count; });
+            peak_at[i + 1U] = peak_at[i] + count;
+        }
+        peak.resize(peak_at[p.islands()], 0.0);
         island_mark.resize(p.islands(), u8{0U});
         guard_mark.resize(p.guard_count, u8{0U});
         start();
@@ -335,12 +344,20 @@ struct World {
                     r[ins.d] = r[ins.a] + (r[ins.b] - r[ins.a]) * draw_unit();
                     break;
                 case Op::normal:
+                    if (r[ins.b] < 0.0) {
+                        fail("a standard deviation cannot be negative", p.where[job.start + pc]);
+                        return;
+                    }
                     r[ins.d] = r[ins.a] + r[ins.b] * math::probit(draw_unit());
                     break;
                 case Op::chance:
                     r[ins.d] = draw_unit() < r[ins.a] ? 1.0 : 0.0;
                     break;
                 case Op::expo:
+                    if (r[ins.a] < 0.0) {
+                        fail("the mean of `exponential` cannot be negative", p.where[job.start + pc]);
+                        return;
+                    }
                     r[ins.d] = -r[ins.a] * math::log(draw_unit());
                     break;
                 case Op::rate:
@@ -470,12 +487,8 @@ struct World {
         }
         double* const x = work_x.ptr;
         double* const k = work_k.ptr;
-        u32 at = count;
-        for (u32 m = p.member_at[island]; m < p.member_at[island + 1U]; ++m) {
-            const Cluster& cluster = p.clusters[p.members[m].cluster];
-            for (u32 i = 0U; i < cluster.count; ++i) {
-                x[at++] = p.state_floor[cluster.first + i];
-            }
+        for (u32 i = 0U; i < count; ++i) {
+            x[count + i] = most(peak[peak_at[island] + i], math::abs(x[i]));
         }
         if (const u32 slope = linear(island); slope != none) {
             // x' = a x + b with a and b frozen between events has a closed form.
@@ -485,11 +498,19 @@ struct World {
             exec(slope, p.members[p.member_at[island]].item, window);
             const double z = window[0] * span;
             const double grow = z == 0.0 ? 1.0 : math::expm1(z) / z;
-            each_state(island, [&](double& state, const u32) { state += k[0] * span * grow; });
+            const double next = x[0] + k[0] * span * grow;
+            if (math::abs(next) * 16.0 < math::abs(x[0])) {
+                // Deep decay: the sum above cancels. Start from b, the rate at 0.
+                each_state(island, [&](double& state, const u32) { state = 0.0; });
+                derive(island, k);
+                each_state(island, [&](double& state, const u32) { state = x[0] * math::exp(z) + k[0] * span * grow; });
+            } else {
+                each_state(island, [&](double& state, const u32) { state = next; });
+            }
         } else if (solver == 2U) {
             const double steps = -math::floor(-span / p.syntax.step);
             const double h = span / steps;
-            for (double i = 0.0; i < steps && core.failed == 0U; i += 1.0) {
+            for (double i = 0.0; i < steps && core.failed == 0U && !spent(); i += 1.0) {
                 rk4(island, x, k, count, t0 + i * h, h);
             }
         } else {
@@ -541,7 +562,7 @@ struct World {
         double h = pace[island];
         t = t0;
         derive(island, k);
-        for (u32 tries = 0U; done < span && core.failed == 0U; ++tries) {
+        for (u32 tries = 0U; done < span && core.failed == 0U && !spent(); ++tries) {
             const double left = span - done;
             const bool last = h >= left;
             const double step = last ? left : h;
@@ -562,7 +583,9 @@ struct World {
                 for (u32 j = 0U; j < 7U; ++j) {
                     error += e[j] * k[j * n + i];
                 }
-                const double scale = p.syntax.tol * (most(math::abs(x[i]), math::abs(state)) + math::abs(step * k[i]) + x[n + i]);
+                // Relative to the value and its change. A value passing through or
+                // settling at zero is measured against the largest it has been.
+                const double scale = p.syntax.tol * (most(math::abs(x[i]), math::abs(state)) + math::abs(step * k[i]) + 1e-6 * x[n + i]) + 1e-15 * x[n + i] + 1e-300;
                 const double ratio = math::abs(step * error) / scale;
                 worst = ratio <= worst ? worst : ratio;  // keeps a NaN ratio
             });
@@ -580,12 +603,33 @@ struct World {
                 h = worst < 1e6 ? step * most(0.1, 0.9 * math::exp(-0.2 * math::log(worst))) : step * 0.1;
                 each_state(island, [&](double& state, const u32 i) { state = x[i]; });
                 h = worst < 1e300 ? most(h, floor * 0.5) : h;
-                if (h < floor * 1e-3 || tries > 1000000U) {
+                if (h < floor * 1e-3) {
                     fail("the solver cannot find a finite step; a rate is undefined or blows up");
                 }
             }
+            if (tries == 2000000U) {
+                fail("a rate changes too fast for this solver step; shorten `step` in the `solver` line");
+            }
         }
         pace[island] = least(h, p.syntax.step);
+    }
+
+    // Work is counted per routine; long integrations check it as they go.
+    [[nodiscard]] bool spent() noexcept
+    {
+        if (core.work > limits.work) {
+            fail("the compute limit was reached");
+            return true;
+        }
+        return false;
+    }
+
+    void extend(const u32 island) noexcept
+    {
+        each_state(island, [&](const double x, const u32 i) {
+            double& top = peak[peak_at[island] + i];
+            top = most(top, math::abs(x));
+        });
     }
 
     // Brings an island to `core.now`. Whole horizons are committed: any later
@@ -593,8 +637,13 @@ struct World {
     void refresh(const u32 island) noexcept
     {
         const bool exact = linear(island) != none;
-        while (!exact && core.now - clock[island] >= horizon && core.failed == 0U) {
+        while (!exact && core.now - clock[island] >= horizon && core.failed == 0U && !spent()) {
+            extend(island);
             advance(island, horizon);
+            extend(island);
+        }
+        if (core.failed != 0U) {
+            return;
         }
         const i64 rest = core.now - clock[island];
         if (rest == 0) {
@@ -604,8 +653,14 @@ struct World {
             undo.push(Undo{.island = island, .clock = clock[island], .pace = pace[island]});
             each_state(island, [&](const double x, const u32) { undo_v.push(x); });
         }
+        if (observing) {
+            advance(island, rest);
+            return;
+        }
+        extend(island);
         advance(island, rest);
-        if (!observing && guarded(island)) {
+        extend(island);
+        if (guarded(island)) {
             // Look about twice as far as the last quiet spell lasted.
             reach[island] = rest < horizon / 2 ? most<i64>(2 * rest, horizon / 64 + 1) : horizon;
             touch(island);
@@ -716,13 +771,23 @@ struct World {
         hold.clear();
         each_state(island, [&](const double x, const u32) { hold.push(x); });
         const auto trips = [&](const i64 dt) {
+            const bool keep = noting;
+            noting = false;
             advance(island, dt);
             t = seconds(clock[island]);
-            bool hit = false;
+            bool hit = core.failed != 0U;
             for (u32 i = p.island_guard_at[island]; i < p.island_guard_at[island + 1U] && !hit; ++i) {
                 u32 owner = 0U;
                 u32 element = 0U;
                 hit = level[p.island_guards[i]] == 0U && truth(p.island_guards[i], owner, element);
+            }
+            noting = keep;
+            if (core.failed != 0U && core.work <= limits.work) {
+                // Trouble ahead is not trouble yet: an event may come first.
+                // The look-ahead stops short of it and the run decides.
+                core.failed = 0U;
+                why.buf.clear();
+                hit = true;
             }
             clock[island] = from;
             pace[island] = speed;
@@ -884,9 +949,14 @@ struct World {
             return;
         }
         i64& free = busy[link.first + who];
+        if (seconds(most(free, core.now)) + (retry + 1.0) * (air + timeout) + latency + jitter > top) {
+            fail("messages pile up beyond the longest possible run; give the link a `queue` limit");
+            return;
+        }
         write(stats + stat_sent, v[stats + stat_sent] + 1.0);
         const i64 begin = most(free, core.now);
-        // The queue limit is a waiting time, in units of this message's airtime.
+        // The queue limit is a waiting time, in units of this message's airtime:
+        // for messages of one size, the number waiting.
         if (air > 0.0 && seconds(begin - core.now) > queue * air) {
             write(stats + stat_dropped, v[stats + stat_dropped] + 1.0);
             put_note(Mark::dropped, plan.link, v[load.slot[0]]);
@@ -1002,12 +1072,19 @@ struct World {
                 if (!finite(value)) {
                     fail("an initial value is not finite", p.node(sym.node).at);
                 }
+                if (!(value >= sym.low && value <= sym.high) && core.failed == 0U) {
+                    Text text{};
+                    text.put('`');
+                    p.put_symbol(text, init.symbol, item);
+                    text.put(Str{"` is outside its declared range"});
+                    fail(text.view(), p.node(sym.node).at);
+                }
                 v[block.base + item * block.stride + sym.off] = value;
             }
         }
         for (u32 at = 0U; at < p.tasks.len && core.failed == 0U; ++at) {
             const Task& job = p.tasks[at];
-            if (job.job == Job::on || job.job == Job::when) {
+            if (job.job == Job::on || job.job == Job::when || job.job == Job::clear) {
                 continue;
             }
             if (job.job == Job::record) {
@@ -1017,14 +1094,8 @@ struct World {
             const u32 count = job.cohort && !oracle.split ? 1U : p.blocks[job.block].count;
             for (u32 element = 0U; element < count && core.failed == 0U; ++element) {
                 begin(at, element);
-                double wait = 0.0;
-                if (job.job == Job::every) {
-                    wait = job.phase == none ? 0.0 : timer(job.phase);
-                } else {
-                    wait = timer(job.timer);
-                    wait += job.job == Job::clear ? timer(job.phase) : 0.0;
-                }
-                book(at, element, wait);
+                const u32 first = job.job == Job::every ? job.phase : job.timer;
+                book(at, element, first == none ? 0.0 : timer(first));
             }
         }
         task = none;
@@ -1061,6 +1132,14 @@ struct World {
             const bool up = job.job == Job::raise;
             put_note(up ? Mark::raise : Mark::clear, job.node, up ? 1.0 : 0.0);
             write(block.base + element * block.stride + job.off, up ? 1.0 : 0.0);
+            // A fault's end is booked by its start, so it lasts what it says.
+            if (const u32 off = at + 1U; up && off < p.tasks.len && p.tasks[off].job == Job::clear && core.failed == 0U) {
+                if (!p.tasks[off].cohort || oracle.split || element == 0U) {
+                    begin(off, element);
+                    book(off, element, timer(p.tasks[off].phase));
+                    begin(at, element);
+                }
+            }
         } else {
             if (chatty) {
                 put_note(Mark::fire, job.node, 0.0);
@@ -1279,7 +1358,8 @@ struct World {
     {
         const Symbol& sym = p.symbols[symbol];
         const bool open = (sym.kind == Kind::param && !sym.fixed) || sym.kind == Kind::var || sym.kind == Kind::state || sym.kind == Kind::fault;
-        if (!open || !finite(value) || at < core.now || (at == core.now && core.begun != 0U) || element >= p.blocks[sym.block].count) {
+        const bool fits = value >= sym.low && value <= sym.high && (sym.kind != Kind::fault || value == 0.0 || value == 1.0);
+        if (!open || !fits || !finite(value) || at < core.now || (at == core.now && core.begun != 0U) || element >= p.blocks[sym.block].count) {
             return false;
         }
         Load load{};
@@ -1309,10 +1389,10 @@ struct World {
 
     // ---- snapshots -------------------------------------------------------
 
-    static constexpr u64 magic = 0x32305041'4e534341ULL;  // "ACSNAP02"
+    static constexpr u64 magic = 0x33305041'4e534341ULL;  // "ACSNAP03"
 
     // In the order sections() visits them: arrays of fixed size, then the rest.
-    static constexpr u32 fixed_sections = 9U;
+    static constexpr u32 fixed_sections = 10U;
     static constexpr u32 load_section = fixed_sections;
     static constexpr u32 queue_section = fixed_sections + 1U;
     static constexpr u32 section_count = fixed_sections + 2U;
@@ -1329,6 +1409,7 @@ struct World {
         fn(busy);
         fn(draws);
         fn(blame);
+        fn(peak);
         fn(loads);
         fn(oracle.scan ? scan.items : heap.items);
     }
@@ -1390,7 +1471,7 @@ struct World {
         copy(&next, from + 24U, sizeof(Core));
         u32 at = 24U + sizeof(Core);
         bool good = true;
-        const u32 fixed[fixed_sections] = {v.len, clock.len, pace.len, stamp.len, reach.len, level.len, busy.len, draws.len, blame.len};
+        const u32 fixed[fixed_sections] = {v.len, clock.len, pace.len, stamp.len, reach.len, level.len, busy.len, draws.len, blame.len, peak.len};
         u32 section = 0U;
         const u8* spots[section_count]{};
         u32 counts[section_count]{};
@@ -1451,6 +1532,21 @@ struct World {
             copy(&bracket, spots[4] + size_t{i} * 8U, 8U);
             good = bracket > 0 && bracket <= horizon;
         }
+        const auto within = [&](const u32 which, const double low, const double high) {
+            for (u32 i = 0U; good && i < counts[which]; ++i) {
+                double x = 0.0;
+                copy(&x, spots[which] + size_t{i} * 8U, 8U);
+                good = x >= low && x <= high;
+            }
+        };
+        within(0U, -1.7976931348623157e308, 1.7976931348623157e308);
+        within(2U, p.syntax.step * 1e-15, p.syntax.step);
+        within(9U, 0.0, 1.7976931348623157e308);
+        for (u32 i = 0U; good && i < counts[6]; ++i) {
+            i64 when = 0;
+            copy(&when, spots[6] + size_t{i} * 8U, 8U);
+            good = when >= 0 && when <= 9000000000000000000LL;
+        }
         if (!good) {
             return false;
         }
@@ -1485,6 +1581,9 @@ struct World {
             state = random::fold(state, static_cast<u64>(x));
         }
         for (const double x : pace) {
+            state = random::fold(state, bits(x));
+        }
+        for (const double x : peak) {
             state = random::fold(state, bits(x));
         }
         for (const i64 x : reach) {

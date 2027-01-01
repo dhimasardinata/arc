@@ -2,7 +2,7 @@
 // usage: node lab/test.cjs [screenshot-folder]   (needs playwright; build first)
 
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -258,6 +258,173 @@ const tests = {
             assert.equal(await page.evaluate(() => S.fault?.message ?? ""), "", id);
             await run(page);
         }
+        return page;
+    },
+    async "long scenarios can be edited by mouse and keyboard"() {
+        const page = await open();
+        await page.click("#tab-code");
+        const line = (n) => page.evaluate((i) => document.querySelector("#code").value.split("\n")[i - 1], n);
+        const visible = () => page.evaluate(() => {
+            const text = document.querySelector("#code");
+            const at = text.value.slice(0, text.selectionStart).split("\n").length;
+            const top = document.querySelector("#editor").scrollTop;
+            return { at, seen: (at - 1) * 19 + 8 >= top && at * 19 + 8 <= top + document.querySelector("#editor").clientHeight };
+        });
+        await page.click("#code", { position: { x: 200, y: 20 } });
+        for (let i = 0; i < 60; i += 1) {
+            await page.keyboard.press("ArrowDown");
+        }
+        await settle(page);
+        await settle(page);
+        const caret = await visible();
+        assert.ok(caret.at > 55 && caret.seen, `the caret stays in view: ${JSON.stringify(caret)}`);
+        await page.evaluate(() => (document.querySelector("#editor").scrollTop = 0));
+        await page.hover("#editor");
+        await page.mouse.wheel(0, 1000);
+        await page.waitForFunction(() => document.querySelector("#editor").scrollTop > 900);
+        const box = await page.locator("#editor").boundingBox();
+        const top = await page.evaluate(() => document.querySelector("#editor").scrollTop);
+        const want = Math.floor((top + 200 - 8) / 19) + 1;
+        await page.mouse.click(box.x + 700, box.y + 200);
+        await page.keyboard.type(" # here");
+        assert.match(await line(want), /# here$/, "typing lands on the clicked line");
+        await write(page, `${"# filler\n".repeat(80)}let x = nope\n`);
+        await state(page, "Does not compile");
+        await page.click("#fault button");
+        await settle(page);
+        await settle(page);
+        assert.deepEqual(await visible(), { at: 81, seen: true });
+        shots && (await page.screenshot({ path: `${shots}/code.png` }));
+        const huge = path.join(scratch, "huge.arc");
+        fs.writeFileSync(huge, "# x\n".repeat(200000));
+        await page.setInputFiles("#file", huge);
+        await page.waitForFunction(() => document.querySelector("#numbers").textContent.endsWith("200001"));
+        return page;
+    },
+    async "any run length finishes, and stop ends a run"() {
+        const page = await open();
+        for (const length of ["1 us", "100.1 ms", "0.1234567 s", "3.3333333 s", "100 ns", "4000 day"]) {
+            await write(page, `run ${length}\nstate x = 1 rate -x / 1 s\nmeasure m = final(x)\n`);
+            await state(page, "Ready");
+            await run(page);
+        }
+        await write(page, "run 10 s\nstate x = 0 rate 1 / 1 s\nwhen x > 3 { stop }\nmeasure m = final(x)\nexpect x < 5\n");
+        await state(page, "Ready");
+        await run(page);
+        assert.match(await text(page, "#results"), /held/);
+        assert.match(await digest(page), /^[0-9a-f]{16}$/);
+        await write(page, 'run 10 s\nvar x = 0\nat 2 s { require x > 1 "x was set" }\n');
+        await state(page, "Ready");
+        await page.click("#play");
+        await state(page, "Failed");
+        await page.waitForTimeout(5300);
+        assert.match(await text(page, "#results"), /x was set/, "the reason stays");
+        return page;
+    },
+    async "edits never touch text that does not compile"() {
+        const page = await open();
+        const good = await source(page);
+        const broken = `# a comment\n${good}\nlet z = nope\n`;
+        await write(page, broken);
+        await state(page, "Does not compile");
+        await page.click("#tab-system");
+        await page.fill("#param-target", "27");
+        await page.keyboard.press("Tab");
+        await page.locator('.node[data-name="weather"]').focus();
+        await page.keyboard.press("Delete");
+        await page.waitForTimeout(300);
+        assert.equal(await source(page), broken);
+        // A project that never compiled shows nothing of the one before it.
+        await write(page, good);
+        await state(page, "Ready");
+        await run(page);
+        const file = path.join(scratch, "broken.arc");
+        fs.writeFileSync(file, 'scenario "Broken"\nlet a = nope\n');
+        await page.setInputFiles("#file", file);
+        await state(page, "Does not compile");
+        await settle(page);
+        assert.equal(await page.locator(".node, .measure, .param").count(), 0);
+        assert.equal(await text(page, "#digest"), "");
+        return page;
+    },
+    async "keyboard focus, held keys and ranges"() {
+        const page = await open();
+        await page.locator('input[type=range][aria-label="target"]').focus();
+        for (let i = 0; i < 5; i += 1) {
+            await page.keyboard.press("ArrowRight");
+        }
+        await page.waitForFunction(() => !S.waiting && S.source === S.compiled);
+        await settle(page);
+        assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "target");
+        const moved = Number(/param target = (\S+) degC/.exec(await source(page))[1]);
+        assert.ok(moved > 25.4 && moved < 25.5, `five presses make five steps: ${moved}`);
+        await page.fill("#param-target", "500");
+        await page.keyboard.press("Tab");
+        assert.match(await text(page, "#toast"), /between 15 and 32/);
+        const fault = page.locator(".fault-row", { hasText: "fan.jammed" }).locator("button");
+        await fault.focus();
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => S.changes.length === 1);
+        await settle(page);
+        assert.match(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), /fan\.jammed/);
+        // Alt+Left rewinds from the scope as well; A sets a cursor.
+        await page.locator("#scope").focus();
+        await page.keyboard.press("Shift+A");
+        assert.equal(await page.evaluate(() => S.cursors.length), 1);
+        await page.keyboard.press("ArrowRight");
+        assert.match(await text(page, "#spoken"), /degC/);
+        await page.keyboard.press("Control+k");
+        assert.equal(await page.locator('#palette-list [aria-selected="true"]').count(), 1);
+        return page;
+    },
+    async "runs carry their seed, values and changes"() {
+        const page = await open();
+        await run(page);
+        await page.click("#restart");
+        await page.waitForFunction(() => S.now === 0);
+        await page.fill("#param-target", "27");
+        await page.keyboard.press("Tab");
+        await page.waitForFunction(() => S.source === S.compiled && S.source.includes("target = 27"));
+        await state(page, "Ready");
+        await run(page);
+        await page.click("#tab-runs");
+        assert.equal(await page.locator("#runs tbody tr").count(), 2, "the example's run is kept for comparison");
+        // A native run with its own values, seed and change opens and repeats here.
+        const made = path.join(scratch, "native.arcrun");
+        // Status 1 only says that an expectation was missed, as it should be here.
+        const native = spawnSync(cli, ["run", "scenarios/greenhouse.arc", "--set", "target=28 degC", "--seed", "7", "--poke", "6 h:fan.jammed=1", "--manifest", made], { cwd: root });
+        assert.ok(native.status <= 1);
+        const want = /digest (\w+)/.exec(fs.readFileSync(made, "utf8"))[1];
+        await page.setInputFiles("#file", made);
+        await page.waitForFunction(() => S.seed === 7 && S.changes.length === 1);
+        await state(page, "Ready");
+        await run(page);
+        assert.equal(await digest(page), want);
+        await page.reload();
+        await state(page, "Ready");
+        await run(page);
+        assert.equal(await digest(page), want, "it survives a reload");
+        await page.click("#restart");
+        await page.waitForFunction(() => S.now === 0);
+        await page.fill("#param-target", "20");
+        await page.keyboard.press("Tab");
+        await page.waitForFunction(() => S.source === S.compiled && S.source.includes("target = 20 degC"));
+        assert.equal(await page.inputValue("#param-target"), "20");
+        // Parts added one after another do not hide each other.
+        await page.click("#side-library");
+        for (const id of ["Lag", "Spring"]) {
+            await page.locator("#library .part", { hasText: id }).first().click();
+            await page.waitForFunction((n) => S.source === S.compiled && diagram.nodes.has(n), id.toLowerCase());
+        }
+        const [a, b] = await page.evaluate(() => ["lag", "spring"].map((n) => diagram.nodes.get(n)).map(({ x, y }) => ({ x, y })));
+        assert.ok(Math.abs(a.x - b.x) >= 176 || Math.abs(a.y - b.y) >= 90, JSON.stringify([a, b]));
+        // Stopping a sweep while its workers start stops it.
+        await page.click("#tab-sweep");
+        await page.dblclick("#sweep-go");
+        await page.waitForTimeout(1200);
+        const first = await page.evaluate(() => sweep.results.length);
+        await page.waitForTimeout(400);
+        assert.equal(await page.evaluate(() => sweep.results.length), first);
         return page;
     },
     async "small, dark and touch screens"() {

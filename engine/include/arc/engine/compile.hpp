@@ -85,17 +85,49 @@ struct Compiler {
         return name == Str{"time"} || name == Str{"index"} || name == Str{"pi"};
     }
 
-    [[nodiscard]] u32 find_in(const u32 scope, const Str name) const noexcept
+    // Open addressing over (scope, name); catches up with new symbols on use.
+    Vec<u32> names{};
+    u32 indexed{};
+
+    [[nodiscard]] static u32 spot(const u32 scope, const Str name) noexcept
     {
-        for (u32 at = p.scopes[scope].first; at != none; at = p.symbols[at].next) {
-            if (p.symbols[at].name == name) {
-                return at;
+        return static_cast<u32>(random::fold(random::hash(name), scope));
+    }
+
+    void index_names() noexcept
+    {
+        if (names.len < 2U * p.symbols.len + 16U) {
+            u32 size = 64U;
+            while (size < 4U * p.symbols.len + 16U) {
+                size *= 2U;
+            }
+            names.clear();
+            names.resize(size, none);
+            indexed = 0U;
+        }
+        for (; indexed < p.symbols.len; ++indexed) {
+            const Symbol& sym = p.symbols[indexed];
+            u32 at = spot(sym.scope, sym.name) & (names.len - 1U);
+            while (names[at] != none) {
+                at = (at + 1U) & (names.len - 1U);
+            }
+            names[at] = indexed;
+        }
+    }
+
+    [[nodiscard]] u32 find_in(const u32 scope, const Str name) noexcept
+    {
+        index_names();
+        for (u32 at = spot(scope, name) & (names.len - 1U); names[at] != none; at = (at + 1U) & (names.len - 1U)) {
+            const Symbol& sym = p.symbols[names[at]];
+            if (sym.scope == scope && sym.name == name) {
+                return names[at];
             }
         }
         return none;
     }
 
-    [[nodiscard]] u32 find(u32 scope, const Str name) const noexcept
+    [[nodiscard]] u32 find(u32 scope, const Str name) noexcept
     {
         for (; scope != none; scope = p.scopes[scope].up) {
             const u32 at = find_in(scope, name);
@@ -210,13 +242,16 @@ struct Compiler {
 
     // ---- constant evaluation --------------------------------------------
 
-    [[nodiscard]] bool overridden(const u32 symbol, double& out) const noexcept
+    u64 lookups{};
+
+    [[nodiscard]] bool overridden(const u32 symbol, const u32 item, double& out) const noexcept
     {
         if (p.overrides.empty()) {
             return false;
         }
+        // Spelled as World::replace() spells it, or the two would disagree.
         Text name{};
-        p.put_symbol(name, symbol, none);
+        p.put_symbol(name, symbol, p.symbols[symbol].block == 0U ? 0U : item);
         for (u32 i = p.overrides.len; i != 0U; --i) {
             const Override& o = p.overrides[i - 1U];
             if (Str{p.override_names.buf.ptr + o.name, o.size} == name.view()) {
@@ -231,6 +266,9 @@ struct Compiler {
     [[nodiscard]] bool known(const u32 node, const u32 scope, const u32 item, double& out) noexcept
     {
         const Nest nest{*this, n(node).at};
+        if (++lookups > u64{s.limits.edges} * 2U) {
+            s.fail(n(node).at, "working out what is known before the run takes too long; formulas build on each other too often");
+        }
         if (bad()) {
             return false;
         }
@@ -262,7 +300,7 @@ struct Compiler {
                     return false;
                 }
                 sym.fixed = true;
-                if (sym.kind == Kind::param && sym.block == 0U && overridden(path.symbol, out)) {
+                if (sym.kind == Kind::param && overridden(path.symbol, item, out)) {
                     return true;
                 }
                 return known(sym.init, sym.from, item, out);
@@ -1189,6 +1227,12 @@ struct Compiler {
             for (u32 d = n(part).a; d != 0U; d = n(d).next) {
                 hit = hit || ((n(d).kind == Kind::input || n(d).kind == Kind::param) && n(d).name == n(arg).name);
             }
+            for (u32 other = e.a; other != arg; other = n(other).next) {
+                if (n(other).name == n(arg).name) {
+                    s.fail(n(arg).at, "`", n(arg).name, "` is given twice");
+                    return;
+                }
+            }
             if (!hit) {
                 s.fail(n(arg).at, "this part has no input or parameter named `", n(arg).name, "`");
                 return;
@@ -1379,9 +1423,8 @@ struct Compiler {
                     p.tasks.push(on);
                     if (e.b != 0U) {
                         Task off = task(Job::clear, item);
-                        off.timer = on.timer;
                         off.phase = routine(e.b, item.scope, Mode::handler, &dim_time, "a fault duration");
-                        off.cohort = on.cohort && shared(off.phase);
+                        off.cohort = on.cohort && shared(off.phase);  // booked when the fault is raised
                         off.off = on.off;
                         p.tasks.push(off);
                     }
@@ -1437,7 +1480,11 @@ struct Compiler {
             if (p.routines[r].random) {
                 s.fail(n(field).at, "link settings cannot draw random numbers; jitter and loss already do");
             }
-            p.links[p.symbols[item.symbol].plan].routine[at] = r;
+            u32& plan = p.links[p.symbols[item.symbol].plan].routine[at];
+            if (plan != none) {
+                s.fail(n(field).at, "`", n(field).name, "` is given twice");
+            }
+            plan = r;
         }
     }
 
@@ -1615,12 +1662,19 @@ struct Compiler {
         }
     }
 
+    u32 visits{};
+
     // d(node)/d(state): 0 absent, 1 linear (slope in `out`), 2 anything else.
     // A `slope` node of 0 stands for the constant zero.
     u32 slope(const u32 node, const u32 scope, const u32 state, u32& out) noexcept
     {
         const Nest nest{*this, n(node).at};
         out = 0U;
+        // Lets that use lets can double the work at each level. Past this
+        // budget the numerical solver is the better deal.
+        if (++visits > 20000U || bad()) {
+            return 2U;
+        }
         const Node e = n(node);
         u32 da = 0U;
         u32 db = 0U;
@@ -1722,12 +1776,18 @@ struct Compiler {
                 return a;
             }
             case Kind::call: {
+                if (e.name == Str{"count"}) {
+                    return 0U;
+                }
+                if (aggregate(e) != Op::end) {
+                    return 2U;
+                }
                 for (u32 arg = e.a; arg != 0U; arg = n(arg).next) {
                     if (slope(n(arg).a, scope, state, da) != 0U) {
                         return 2U;
                     }
                 }
-                return aggregate(e) != Op::end ? 2U : 0U;
+                return 0U;
             }
             default: {
                 const u32 a = slope(e.a, scope, state, da);
@@ -1788,14 +1848,12 @@ struct Compiler {
                 emit(g, n(rate).at, Op::rate, 0U, v.reg, c.count);
                 g.next = keep;
                 p.state_off.push(sym.off);
-                Unit unit{};
-                const bool noted = sym.unit.len != 0U && parse_unit(sym.unit, unit) && unit.dim == sym.dim;
-                p.state_floor.push(1e-3 * (noted ? unit.scale : 1.0));
                 ++c.count;
             }
             c.routine = seal(g);
             if (c.count == 1U && s.solver == 0U && !bad()) {
                 u32 node = 0U;
+                visits = 0U;
                 const u32 form = slope(n(first.node).b, states[i].scope, states[i].symbol, node);
                 if (form == 1U && !bad()) {
                     c.slope = routine(node, states[i].scope, Mode::plain, nullptr, "a slope");
@@ -1988,7 +2046,18 @@ struct Compiler {
         }
         for (auto& t : p.tasks) {
             t.draw = p.draws;
-            p.draws += t.body != none || t.timer != none ? p.blocks[t.block].count : 0U;
+            p.draws += t.body != none || t.timer != none || t.phase != none ? p.blocks[t.block].count : 0U;
+        }
+        for (u32 i = 0U; i < p.symbols.len && !bad(); ++i) {
+            const Node& e = n(p.symbols[i].node);
+            double low = 0.0;
+            double high = 0.0;
+            if (p.symbols[i].kind == Kind::param && e.b != 0U && known(e.b, p.symbols[i].scope, 0U, low) && known(e.c, p.symbols[i].scope, 0U, high)) {
+                // Forgives the rounding of a unit conversion, nothing more.
+                const double slack = 1e-12 * (math::abs(low) + math::abs(high));
+                p.symbols[i].low = low - slack;
+                p.symbols[i].high = high + slack;
+            }
         }
         u64 hash = random::hash(s.src);
         for (const auto& o : p.overrides) {

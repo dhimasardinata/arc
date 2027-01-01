@@ -50,7 +50,9 @@ function timeTicks(a, b, width) {
         out.push(i * size);
     }
     const [unit, name] = timeUnits.find(([u]) => Math.max(Math.abs(b), size) >= u * 2.5 && Math.abs(Math.round((size / u) * 1000) - (size / u) * 1000) < 1e-6) ?? timeUnit(b);
-    return { ticks: out, label: (t) => `${Number((t / unit).toPrecision(6))} ${name}` };
+    // Enough digits to tell one tick from the next.
+    const digits = Math.min(15, Math.max(6, Math.ceil(Math.log10(Math.max(Math.abs(b), size) / size)) + 2));
+    return { ticks: out, label: (t) => `${Number((t / unit).toPrecision(digits))} ${name}` };
 }
 
 function planLanes() {
@@ -142,6 +144,9 @@ function drawScope() {
         canvas.width = Math.round(box.width * dpr);
         canvas.height = Math.round(box.height * dpr);
     }
+    const { analog, digital } = planLanes();
+    // In a short pane the lanes keep a readable height and the panel scrolls.
+    canvas.parentElement.style.minHeight = `${scopeTop + axisHeight + digital.length * digitalHeight + analog.length * 62}px`;
     const g = canvas.getContext("2d");
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const ink = css("--ink");
@@ -152,7 +157,6 @@ function drawScope() {
     g.font = `11px ${css("--sans")}`;
     g.textBaseline = "middle";
     g.lineJoin = g.lineCap = "round";
-    const { analog, digital } = planLanes();
     const [a, b] = viewRange();
     const w = box.width - scopeLeft - scopeRight;
     const x = (t) => scopeLeft + ((t - a) / (b - a)) * w;
@@ -463,8 +467,13 @@ function startScope() {
             b: () => S.cursors.length && (S.cursors = [S.cursors[0], at]),
             Enter: () => seek(at),
         };
-        if (keys[event.key]) {
-            keys[event.key]();
+        const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+        if (keys[key] && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            keys[key]();
+            if (S.hover !== null) {
+                const values = scope.lanes.flatMap((lane) => lane.signals.map((s) => `${s.name} ${withUnit(recorded(S.trace, s.at, S.hover), s.c)}`));
+                $("#spoken").textContent = [fmtTime(S.hover), ...values].join(", ");
+            }
             event.preventDefault();
             event.stopPropagation();
             emit("view");

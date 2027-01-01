@@ -118,6 +118,16 @@ const library = [
     },
 ];
 
+// A place near the top left of the view that no other part covers.
+function freeSpot() {
+    const spot = { x: (40 - diagram.x) / diagram.zoom, y: (40 - diagram.y) / diagram.zoom };
+    const taken = Object.values(S.layout);
+    while (taken.some((p) => Math.abs(p.x - spot.x) < nodeWidth && Math.abs(p.y - spot.y) < 90)) {
+        spot.y += 100;
+    }
+    return spot;
+}
+
 function addPart(id, at) {
     const entry = library.find((p) => p.id === id);
     const known = S.about?.parts.some((p) => p.name === id);
@@ -129,8 +139,10 @@ function addPart(id, at) {
         use = other ? slice(other).replace(/^[^=]*=\s*/, "") : (use ?? `${id}()`);
     }
     pinAll();
-    S.layout[name] = { x: Math.round((at?.x ?? 40) / 8) * 8, y: Math.round((at?.y ?? 40) / 8) * 8 };
+    at ??= freeSpot();
+    S.layout[name] = { x: Math.round(at.x / 8) * 8, y: Math.round(at.y / 8) * 8 };
     const body = known ? "" : `\n${entry.text}\n`;
     edit(`${S.source.trimEnd()}\n${body}\nuse ${name} = ${use}\n`, `add ${id}`);
     select(name);
+    toast(`Added ${name}`);
 }

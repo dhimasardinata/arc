@@ -18,6 +18,8 @@ function h(tag, attrs = {}, ...children) {
             el.addEventListener(k.slice(2), v);
         } else if (["value", "checked", "disabled", "selected", "hidden"].includes(k) && !svg) {
             el[k] = v;
+        } else if (k.startsWith("aria-") && typeof v === "boolean") {
+            el.setAttribute(k, String(v));
         } else if (v !== null && v !== undefined && v !== false) {
             el.setAttribute(k, v === true ? "" : v);
         }
@@ -26,7 +28,21 @@ function h(tag, attrs = {}, ...children) {
     return el;
 }
 
-const fill = (el, ...children) => el.replaceChildren(...children.flat().filter(Boolean));
+const focusable = "button,input,select,a,[tabindex]";
+
+// Redraws a panel. Keyboard focus stays on the same control, or on the one that
+// took its place.
+function fill(el, ...children) {
+    const was = el.contains(document.activeElement) ? document.activeElement : null;
+    const nth = was ? $$(focusable, el).indexOf(was) : -1;
+    const name = was?.getAttribute("aria-label");
+    el.replaceChildren(...children.flat().filter(Boolean));
+    if (was) {
+        const now = $$(focusable, el);
+        const next = now.find((e) => (was.id ? e.id === was.id : name && e.tagName === was.tagName && e.getAttribute("aria-label") === name)) ?? now[Math.min(nth, now.length - 1)];
+        next?.focus({ preventScroll: true });
+    }
+}
 
 // ---- storage: everything stays in this browser ---------------------------
 
@@ -125,9 +141,22 @@ function charAt(source, byte) {
     return new TextDecoder().decode(new TextEncoder().encode(source).subarray(0, byte)).length;
 }
 
-const slice = (span) => S.source.slice(charAt(S.source, span.at), charAt(S.source, span.end));
+const slice = (span) => S.compiled.slice(charAt(S.compiled, span.at), charAt(S.compiled, span.end));
+
+// Spans belong to the text that compiled. Applied to any other text they would
+// cut it in the wrong place.
+function inStep() {
+    if (S.about && S.source === S.compiled) {
+        return true;
+    }
+    toast(S.fault ? `Fix line ${S.fault.line} in the code first` : "Still compiling; try again in a moment");
+    return false;
+}
 
 function replaceSpan(span, text, label) {
+    if (!inStep()) {
+        return;
+    }
     const from = charAt(S.source, span.at);
     const to = charAt(S.source, span.end);
     edit(S.source.slice(0, from) + text + S.source.slice(to), label);
@@ -141,6 +170,8 @@ const S = {
     project: { id: "", name: "", builtin: true },
     layout: {},
     about: null, // description of the last scenario that compiled
+    compiled: "", // its text
+    preset: [], // changes that came with an opened run
     fault: null,
     key: 0,
     now: 0,
@@ -273,6 +304,7 @@ function travel(from, to, word) {
     S.layout = past.layout;
     const changed = past.source !== S.source;
     S.source = past.source;
+    S.preset = [];
     history.stamp = 0;
     if (changed) {
         reopen();
@@ -288,6 +320,7 @@ function edit(source, label = "edit") {
     }
     remember(label);
     S.source = source;
+    S.preset = [];
     emit("source");
     clearTimeout(edit.timer);
     edit.timer = setTimeout(reopen, label === "typing" ? 350 : 0);
@@ -331,7 +364,8 @@ function reopen() {
     clearTimeout(reopen.guard);
     // A compile has limits of its own; this only guards against the unforeseen.
     reopen.guard = setTimeout(() => restart("The engine did not answer and was restarted."), 20000);
-    engine.send({ type: "open", key: S.key, source: S.source, sets: S.sets, seed: S.seed, trace: S.causes });
+    engine.send({ type: "open", key: S.key, source: S.source, sets: S.sets, seed: S.seed, changes: S.preset, trace: S.causes });
+    reopen.source = S.source;
 }
 
 async function restart(why) {
@@ -359,6 +393,7 @@ function receive(m) {
         if (m.about) {
             const before = S.about;
             S.about = m.about;
+            S.compiled = reopen.source;
             S.compileMs = m.ms;
             S.trace = new Trace(m.about.columns.length + 1);
             S.notes = [];
@@ -376,13 +411,17 @@ function receive(m) {
             }
         }
         emit("about", "run", "data");
+        const waiting = S.waiting;
+        S.waiting = null;
+        waiting && !S.fault && setParam(...waiting);
         return;
     }
     if (m.branched !== undefined) {
         S.trace = S.trace.upTo(m.branched);
         S.notes = S.notes.filter((n) => n.t <= m.branched);
-        S.ended = S.recorded = false;
+        S.recorded = false;
     }
+    m.refused && toast(`${m.refused} cannot take that value: outside its range, or fixed during a run`);
     S.trace.push(m.rows);
     const last = S.notes.at(-1)?.id ?? -1;
     for (const note of m.notes) {
@@ -394,23 +433,20 @@ function receive(m) {
         S.notes.splice(0, S.notes.length - 200000);
         S.forgot = true;
     }
-    const was = S.playing;
+    const was = [S.playing, S.ended, S.now > 0].join();
     Object.assign(S, { now: m.now, sample: m.sample, report: m.report, stats: m.stats, changes: m.changes, playing: Boolean(m.playing) });
     S.played ||= m.now > 0;
-    S.ended &&= m.now >= S.about.span;
-    if (m.failed) {
-        toast(`The run failed: ${m.report.why}`);
-    }
-    if (m.ended) {
-        S.ended = true;
+    S.ended = Boolean(m.ended);
+    if (S.ended && S.now > 0) {
         recordRun();
     }
-    emit("data", ...(was !== S.playing || m.ended || m.branched !== undefined ? ["run"] : []));
+    const now = [S.playing, S.ended, S.now > 0].join();
+    emit("data", ...(was !== now || m.seeking || m.failed || m.branched !== undefined ? ["run"] : []));
 }
 
 // ---- transport -----------------------------------------------------------
 
-const atEnd = () => S.about && (S.now >= S.about.span || S.report?.status !== "ok");
+const atEnd = () => S.about && (S.ended || S.report?.status === "failed");
 const ready = () => S.about && !S.fault;
 
 function play() {
@@ -439,8 +475,17 @@ function seek(t) {
 
 // A change before the start edits the scenario. Later it is an event in this
 // run, so the run stays reproducible.
-function setParam(param, si) {
+function setParam(given, si) {
+    if (!S.fault && S.source !== S.compiled) {
+        S.waiting = [given, si]; // a held arrow key outruns the compiler
+        return;
+    }
+    const param = S.about.params.find((p) => p.name === given.name);
+    if (!param || (S.now === 0 && !inStep())) {
+        return;
+    }
     if (S.now === 0 && param.literal) {
+        S.sets = S.sets.split("\n").filter((l) => l && !l.startsWith(`${param.name}=`)).join("\n");
         const unit = param.unit && param.unit !== "1" ? ` ${param.unit}` : "";
         const shown = Number(inUnit(si, param).toPrecision(12));
         replaceSpan(param, `${shown}${unit}`, `set ${param.name}`);
@@ -475,7 +520,7 @@ function recordRun() {
         changes: S.changes,
         columns: S.about.columns,
         trace: S.trace,
-        source: S.source,
+        source: S.compiled,
         sets: S.sets,
         seed: S.seed,
         overlay: false,
@@ -491,34 +536,42 @@ const projects = () => store.get("projects", []);
 
 function saveProject() {
     const list = projects().filter((p) => p.id !== S.project.id);
-    list.unshift({ id: S.project.id, name: S.project.name, source: S.source, saved: Date.now() });
+    list.unshift({ id: S.project.id, name: S.project.name, source: S.source, sets: S.sets, seed: S.seed, preset: S.preset, saved: Date.now() });
     if (!store.set("projects", list)) {
         toast("This browser refused to store the project; export it instead");
     }
 }
 
-function openProject(project, sets = "", seed = null) {
+const nothing = { title: "", span: 0, seed: 1, columns: [], params: [], faults: [], measures: [], items: [], parts: [], links: [], slots: 0, islands: 0 };
+
+function openProject(project) {
     store.set(`layout.${S.project.id}`, S.layout);
     S.project = { id: project.id, name: project.name, builtin: Boolean(project.builtin) };
     S.source = project.source;
     S.layout = store.get(`layout.${project.id}`, {});
-    S.sets = sets;
-    S.seed = seed;
+    S.sets = project.sets ?? "";
+    S.seed = project.seed ?? null;
+    S.preset = project.preset ?? [];
+    S.waiting = null;
     S.selected = null;
     S.shown = [];
     S.view = null;
-    S.about = null;
+    // Nothing of the last project may stay on screen, even if this one fails.
+    Object.assign(S, { about: nothing, compiled: "", fault: null, report: null, sample: null, stats: null, trace: new Trace(1), notes: [], changes: [], cursors: [], now: 0, playing: false, played: false, ended: false });
     history.past = [];
     history.future = [];
     store.set("last", project.id);
     reopen();
-    emit("source", "project", "layout", "runs");
+    emit("source", "project", "layout", "runs", "about", "data", "run");
 }
 
 // Editing an example works on a copy, so the examples stay intact.
 function own() {
     if (S.project.builtin) {
+        const from = S.project.id;
         S.project = { id: `p${Date.now().toString(36)}`, name: `${S.project.name} (my copy)`, builtin: false };
+        S.runs.forEach((r) => r.project === from && (r.project = S.project.id));
+        sweep.project === from && (sweep.project = S.project.id);
         store.set("last", S.project.id);
         emit("project", "runs");
     }

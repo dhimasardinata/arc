@@ -6,14 +6,12 @@
   exists in the firmware headers and could be connected.
 - **ESP-IDF emulation.** Drivers do not run against the virtual board.
 - **Partial differential equations, constraints, stiff implicit solvers.** A stiff
-  coupled system runs, slowly. Use `solver auto` and small islands.
+  coupled system runs slowly, or stops and asks for a shorter `step`.
 - **Events inside a look-ahead** shorter than `step` can be missed by `when`.
 - **Packets on a shared medium.** Each link is its own channel: no collisions, no
   routing. The IoT scenario builds forwarding from handlers.
 - **Parallel execution of one world.** Sweeps are parallel; a world is serial.
 - **Two-way canvas for handlers.** They show as a mark; edit them as text.
-- **Mid-run changes when a browser opens an `.arcrun`.** It loads scenario, seed
-  and settings and says so. `arc-sim replay` applies everything.
 - **Browsers other than Chromium, and ARM,** have not been tested.
 
 ## Capability matrix

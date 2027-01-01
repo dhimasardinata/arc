@@ -55,18 +55,19 @@ function paintCode() {
     $("#paint").replaceChildren(...out);
     const lines = source.split("\n").length;
     const gutter = $("#gutter");
-    if (gutter.childElementCount !== lines) {
-        gutter.replaceChildren(...Array.from({ length: lines }, (_, i) => h("span", {}, String(i + 1))));
+    if (paintCode.lines !== lines) {
+        paintCode.lines = lines;
+        $("#numbers").textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
     }
     gutter.style.width = `${Math.max(3, String(lines).length + 1)}ch`;
 }
 
 function drawFault() {
     const el = $("#fault");
-    $$(".bad", $("#gutter")).forEach((l) => l.classList.remove("bad"));
     el.hidden = !S.fault;
+    $("#bad-line").hidden = !S.fault?.line;
     if (S.fault) {
-        $("#gutter").children[S.fault.line - 1]?.classList.add("bad");
+        $("#bad-line").style.top = `${8 + (S.fault.line - 1) * 19}px`;
         fill(el, h("button.link", { onclick: () => (show("code"), jumpTo(S.fault.line, S.fault.column)) }, `Line ${S.fault.line}`), h("span", {}, ` ${S.fault.message}`));
     }
 }
@@ -76,13 +77,35 @@ function jumpTo(line, col = 1) {
     const starts = S.source.split("\n").slice(0, line - 1);
     const at = starts.reduce((sum, l) => sum + l.length + 1, 0);
     const end = S.source.indexOf("\n", at);
-    text.focus();
+    text.focus({ preventScroll: true });
     text.setSelectionRange(at + col - 1, end < 0 ? S.source.length : end);
     $("#editor").scrollTop = Math.max(0, (line - 6) * 19);
 }
 
+// The textarea is as tall as its text, so the browser does not scroll to the
+// caret by itself.
+function revealCaret() {
+    const text = $("#code");
+    const pane = $("#editor");
+    if (document.activeElement !== text) {
+        return;
+    }
+    const at = text.selectionDirection === "backward" ? text.selectionStart : text.selectionEnd;
+    const start = text.value.lastIndexOf("\n", at - 1) + 1;
+    const line = text.value.slice(0, start).split("\n").length - 1;
+    const pen = (revealCaret.pen ??= document.createElement("canvas").getContext("2d"));
+    pen.font = getComputedStyle(text).font;
+    const x = pen.measureText(text.value.slice(start, at).replaceAll("\t", "    ")).width + 8;
+    const y = 8 + line * 19;
+    const wide = pane.clientWidth - $("#gutter").offsetWidth - 24;
+    pane.scrollTop = Math.min(Math.max(pane.scrollTop, y + 30 - pane.clientHeight), y - 8);
+    pane.scrollLeft = Math.min(Math.max(pane.scrollLeft, x - wide), Math.max(0, x - 24));
+}
+
 function startCode() {
     const text = $("#code");
+    document.addEventListener("selectionchange", revealCaret);
+    text.addEventListener("selectionchange", revealCaret);
     text.addEventListener("input", () => edit(text.value, "typing"));
     text.addEventListener("keydown", (event) => {
         if (event.key === "Tab" && !event.shiftKey && text.selectionStart !== text.selectionEnd) {
@@ -161,7 +184,7 @@ function drawLibrary() {
                     draggable: "true",
                     title: about,
                     ondragstart: (event) => event.dataTransfer.setData("text/arc-part", id),
-                    onclick: () => addPart(id, { x: (80 - diagram.x) / diagram.zoom, y: (60 - diagram.y) / diagram.zoom }),
+                    onclick: () => addPart(id),
                 },
                 h("b", {}, id),
                 h("small", {}, about),
@@ -191,7 +214,7 @@ function drawSignals() {
             const slot = S.shown.indexOf(c.name);
             const value = h("span.value", {}, withUnit(valueNow(c.name), c, 3));
             value.column = c;
-            return h("label.signal", {}, h("input", { type: "checkbox", checked: slot >= 0, onchange: () => toggleSignal(c.name) }), h("i.key", { style: slot >= 0 ? `background:var(--series-${slot + 1})` : "" }), h("span.name", { title: c.name }, c.name), value);
+            return h("label.signal", {}, h("input", { type: "checkbox", checked: slot >= 0, "aria-label": c.name, onchange: () => toggleSignal(c.name) }), h("i.key", { style: slot >= 0 ? `background:var(--series-${slot + 1})` : "" }), h("span.name", { title: c.name }, c.name), value);
         }),
         list.length > 400 && h("p.hint", {}, `${list.length - 400} more; search to narrow the list.`),
         !list.length && h("p.hint", {}, "No signal matches."),
@@ -214,8 +237,12 @@ function paramField(p) {
     const number = h("input", { type: "number", id, step: "any", value: Number(inUnit(now, p).toPrecision(6)), disabled: locked });
     const apply = (raw) => {
         const x = Number(raw);
-        if (raw === "" || !Number.isFinite(x)) {
-            toast("Enter a number");
+        const low = p.low === undefined ? -Infinity : inUnit(p.low, p);
+        const high = p.high === undefined ? Infinity : inUnit(p.high, p);
+        const slack = 1e-9 * (Math.abs(x) + 1);
+        if (raw === "" || !Number.isFinite(x) || x < low - slack || x > high + slack) {
+            toast(raw === "" || !Number.isFinite(x) ? "Enter a number" : `${p.name} must lie between ${fmt(low)} and ${fmt(high)} ${p.unit}`);
+            number.value = Number(inUnit(now, p).toPrecision(6));
         } else {
             setParam(p, toSi(x, p));
         }
@@ -242,7 +269,7 @@ function faultField(f) {
         "div.fault-row",
         {},
         h("span", {}, h("b", {}, name), f.help && h("small", {}, f.help), many && h("small", {}, `first of ${f.count}`)),
-        h("button.switch", { "aria-pressed": active ? "true" : "false", onclick: () => changeNow(f.name, active ? 0 : 1) }, active ? "Clear" : "Inject"),
+        h("button.switch", { "aria-pressed": active, "aria-label": `${active ? "Clear" : "Inject"} ${f.name}`, onclick: () => changeNow(f.name, active ? 0 : 1) }, active ? "Clear" : "Inject"),
     );
 }
 
@@ -250,7 +277,7 @@ function inputField(node, input) {
     const expression = input.arg ? slice(input.arg).replace(/^[^=]*=\s*/, "") : "";
     const id = `in-${input.name}`;
     const box = h("input", { type: "text", id, value: expression, spellcheck: "false", placeholder: "default" });
-    box.addEventListener("change", () => box.value.trim() && connect(box.value.trim(), node, input.name));
+    box.addEventListener("change", () => (box.value.trim() ? connect(box.value.trim(), node, input.name) : (box.value = expression)));
     return h("div.param.wide", {}, h("label", { for: id }, input.name), box);
 }
 
@@ -297,6 +324,7 @@ function drawInspector() {
             {},
             h("h2", {}, "Parameters"),
             h("p.hint", {}, S.now > 0 ? `Applies from ${fmtTime(S.now)} on, in this run.` : "Edits the scenario."),
+            S.sets && S.now === 0 && h("p.hint", {}, "This run was opened with its own values for ", S.sets.split("\n").map((l) => l.split("=")[0]).join(", "), ". Setting a parameter here replaces them. ", h("button.link", { onclick: () => ((S.sets = ""), reopen()) }, "Use the scenario's")),
             about.params.map(paramField),
             !about.params.length && h("p.hint", {}, "This scenario declares none."),
         ),
@@ -310,8 +338,8 @@ function drawInspector() {
     fill($("#inspector"), sections);
 }
 
-function shownValue(c) {
-    const u = S.about.params.find((p) => p.name === c.name) ?? S.about.columns.find((p) => p.name === c.name) ?? { unit: "", scale: 1, shift: 0 };
+function shownValue(c, params = S.about.params, columns = S.about.columns) {
+    const u = params.find((p) => p.name === c.name) ?? columns.find((p) => p.name === c.name) ?? { unit: "", scale: 1, shift: 0 };
     return withUnit(c.value, u);
 }
 
@@ -332,12 +360,15 @@ function updateInspector() {
 
 function drawResults() {
     if (!S.report || !S.about) {
+        fill($("#results"), h("p.hint", {}, "Nothing has run yet."));
         return;
     }
-    const { measures, expects } = S.report;
+    const { measures, expects, status, why } = S.report;
     const done = S.ended;
+    const line = Number(/\(line (\d+)\)/.exec(why ?? "")?.[1] ?? 0);
     fill(
         $("#results"),
+        status === "failed" && h("p.why", { role: "alert" }, "The run failed: ", why, line > 0 && " ", line > 0 && h("button.link", { onclick: () => (show("code"), jumpTo(line)) }, "Show the line")),
         measures.map((m) => h("div.measure", {}, h("span", {}, m.name.replaceAll("_", " ")), h("b", {}, S.now > 0 || done ? withUnit(m.value, m) : "–"))),
         expects.length > 0 &&
             h(
@@ -345,7 +376,7 @@ function drawResults() {
                 {},
                 expects.map((x) => {
                     const state = done ? (x.held ? "held" : "missed") : "open";
-                    return h(`li.${state}`, {}, h("span.mark", { "aria-hidden": "true" }, { held: "✓", missed: "✕", open: "·" }[state]), h("button.entry", { title: `Line ${x.line}`, onclick: () => (show("code"), jumpTo(x.line)) }, x.text), h("small", {}, { held: "held", missed: "missed", open: "at the end" }[state]));
+                    return h(`li.${state}`, {}, h("span.mark", { "aria-hidden": "true" }, { held: "✓", missed: "✕", open: "·" }[state]), h("button.entry", { title: `Line ${x.line}`, onclick: () => (show("code"), jumpTo(x.line)) }, x.text), h("small", {}, { held: "held", missed: "missed", open: status === "failed" ? "not reached" : "at the end" }[state]));
                 }),
             ),
         !measures.length && !expects.length && h("p.hint", {}, "Add `measure` or `expect` lines to the scenario to get results here."),
@@ -407,13 +438,20 @@ function startEvents() {
             );
         },
     }));
+    let seen = -1;
     $("#event-kind").addEventListener("change", filterEvents);
     $("#event-search").addEventListener("input", filterEvents);
     $("#trace-all").addEventListener("change", (event) => {
         S.causes = event.target.checked;
         engine.send({ type: "trace", on: S.causes });
+        if (S.causes && S.now > 0) {
+            // Kept events have gaps where handlers ran; start the list afresh.
+            S.notes = [];
+            seen = -1;
+            filterEvents();
+            toast("Run again to trace from the start");
+        }
     });
-    let seen = -1;
     on("data about", () => {
         if ($("#tab-events").getAttribute("aria-selected") === "true" && S.notes.length !== seen) {
             seen = S.notes.length;
@@ -493,6 +531,7 @@ function drawRuns() {
     // Show only parameters that differ somewhere; the rest is noise.
     const varied = Object.keys(first.params).filter((name) => runs.some((r) => r.params[name]?.value !== first.params[name].value));
     const measures = first.report.measures;
+    const seeds = runs.some((r) => r.report.seed !== first.report.seed);
     const delta = (r, m) => {
         const mine = r.report.measures.find((x) => x.name === m.name);
         if (!mine) {
@@ -506,7 +545,7 @@ function drawRuns() {
         h(
             "table",
             {},
-            h("thead", {}, h("tr", {}, h("th", {}, "On scope"), h("th", {}, "Run"), varied.map((n) => h("th", {}, n)), h("th", {}, "Changes mid-run"), measures.map((m) => h("th", {}, m.name.replaceAll("_", " "))), h("th", {}, "Expectations"), h("th", {}, "Digest"), h("th", {}))),
+            h("thead", {}, h("tr", {}, h("th", {}, "On scope"), h("th", {}, "Run"), seeds && h("th", {}, "Seed"), varied.map((n) => h("th", {}, n)), h("th", {}, "Changes mid-run"), measures.map((m) => h("th", {}, m.name.replaceAll("_", " "))), h("th", {}, "Expectations"), h("th", {}, "Digest"), h("th", {}))),
             h(
                 "tbody",
                 {},
@@ -516,18 +555,28 @@ function drawRuns() {
                         {},
                         h("td", {}, h("input", { type: "checkbox", checked: r.overlay || r.trace === S.trace, disabled: r.trace === S.trace, "aria-label": `Show ${r.name} on the scope`, onchange: (event) => ((r.overlay = event.target.checked), emit("runs")) })),
                         h("td", {}, r.name + (r.trace === S.trace ? " (current)" : "")),
+                        seeds && h("td", {}, String(r.report.seed)),
                         varied.map((n) => h("td", {}, r.params[n] ? withUnit(r.params[n].value, r.params[n]) : "–")),
-                        h("td", {}, r.changes.map((c) => `${c.name} = ${fmt(c.value)} at ${fmtTime(c.at / 1e9)}`).join("; ") || "none"),
+                        h("td", {}, r.changes.map((c) => `${c.name} = ${shownValue(c, Object.values(r.params), r.columns)} at ${fmtTime(c.at / 1e9)}`).join("; ") || "none"),
                         measures.map((m) => delta(r, m)),
                         h("td", {}, r.report.expects.every((x) => x.held) ? "all held" : `${r.report.expects.filter((x) => !x.held).length} missed`),
                         h("td", {}, h("code", {}, r.digest.slice(0, 8))),
-                        h("td", {}, h("button", { onclick: () => edit(r.source, `load ${r.name}`) }, "Load")),
+                        h("td", {}, h("button", { onclick: () => loadRun(r) }, "Load")),
                     ),
                 ),
             ),
         ),
         h("p.hint", {}, `Percentages compare with ${first.name}. Checked runs are drawn dashed on the scope.`),
     );
+}
+
+// Brings back everything that made a run: text, seed, values and changes.
+function loadRun(r) {
+    edit(r.source, `load ${r.name}`);
+    Object.assign(S, { sets: r.sets, seed: r.seed, preset: r.changes });
+    reopen();
+    emit("project");
+    toast(`${r.name} is loaded; press Run to repeat it`);
 }
 
 // ---- sweep ---------------------------------------------------------------
@@ -541,7 +590,11 @@ function drawSweepForm() {
     fill(pick, params.map((p) => h("option", { value: p.name }, p.name)));
     if (params.some((p) => p.name === was)) {
         pick.value = was;
-    } else {
+    }
+    const p = params.find((q) => q.name === pick.value);
+    const shape = p && [p.name, p.unit, p.low, p.high].join("|");
+    if (shape !== drawSweepForm.shape) {
+        drawSweepForm.shape = shape;
         sweepRange();
     }
     const measure = $("#sweep-measure");
@@ -562,6 +615,11 @@ function sweepRange() {
     }
 }
 
+const unhex = (bits) => {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setBigUint64(0, BigInt(`0x${bits}`));
+    return view.getFloat64(0);
+};
 const hex = (x) => {
     const view = new DataView(new ArrayBuffer(8));
     view.setFloat64(0, x);
@@ -577,7 +635,7 @@ async function runSweep() {
     const [low, high] = [Number($("#sweep-low").value), Number($("#sweep-high").value)];
     const points = Math.round(Number($("#sweep-points").value));
     const seeds = Math.round(Number($("#sweep-seeds").value));
-    if (!p || !S.about.measures.length || S.fault) {
+    if (!p || !S.about.measures.length || S.fault || S.source !== S.compiled) {
         toast(S.fault ? "Fix the scenario first" : "A sweep needs a parameter and a `measure`");
         return;
     }
@@ -594,6 +652,7 @@ async function runSweep() {
         }
     }
     sweep.results = [];
+    sweep.source = S.source;
     sweep.param = p;
     sweep.total = jobs.length;
     sweep.project = S.project.id;
@@ -603,11 +662,15 @@ async function runSweep() {
     const pool = [];
     let next = 0;
     let failed = null;
+    let over = false;
     await new Promise((done) => {
         sweep.cancel = done;
         for (let i = 0; i < count; i += 1) {
             engine
                 .spawn((m) => {
+                    if (over) {
+                        return;
+                    }
                     if (m.fault || m.type === "crash") {
                         failed = m.fault ?? m.message;
                         done();
@@ -623,12 +686,17 @@ async function runSweep() {
                     }
                 })
                 .then((worker) => {
+                    if (over) {
+                        worker.terminate();
+                        return;
+                    }
                     pool[i] = worker;
                     next < jobs.length && worker.postMessage(jobs[next++]);
                 }, done);
         }
         emit("sweep");
     });
+    over = true;
     pool.forEach((w) => w?.terminate());
     sweep.running = 0;
     sweep.took = performance.now() - begin;
@@ -647,7 +715,7 @@ function drawSweep() {
         fill(el, h("p.hint", {}, "Runs the scenario once per value and seed, on separate workers, and plots a measure against the parameter."));
         return;
     }
-    $("#sweep-state").textContent = busy ? `${results.length} of ${sweep.total}` : `${results.length} runs in ${fmt(sweep.took / 1000, 3)} s on ${sweep.workers} workers`;
+    $("#sweep-state").textContent = busy ? `${results.length} of ${sweep.total}` : `${results.length} runs in ${fmt(sweep.took / 1000, 3)} s on ${sweep.workers} workers${sweep.source === S.source ? "" : "; the scenario has changed since"}`;
     const name = $("#sweep-measure").value;
     const measure = results[0].report.measures.find((m) => m.name === name) ?? results[0].report.measures[0];
     const dots = results.map((r) => ({ x: inUnit(r.value, param), y: inUnit(r.report.measures.find((m) => m.name === measure.name).value, measure), ok: r.report.expects.every((e) => e.held), r }));
@@ -684,7 +752,7 @@ function drawSweep() {
                 const held = m.list.every((d) => d.ok);
                 return h(
                     "g.point",
-                    { tabindex: 0, role: "button", "aria-label": tip(m), onclick: () => (seek0(), setParam(S.about.params.find((p) => p.name === param.name), m.list[0].r.value)), onkeydown: (event) => event.key === "Enter" && event.currentTarget.dispatchEvent(new MouseEvent("click")) },
+                    { tabindex: 0, role: "button", "aria-label": tip(m), onclick: () => useSwept(param, m.list[0].r.value), onkeydown: (event) => event.key === "Enter" && event.currentTarget.dispatchEvent(new MouseEvent("click")) },
                     h("circle.hit", { cx: x(m.x), cy: y(m.y), r: 12 }),
                     h(held ? "circle.dot" : "circle.dot.missed", { cx: x(m.x), cy: y(m.y), r: 4.5 }),
                     h("title", {}, tip(m)),
@@ -696,8 +764,13 @@ function drawSweep() {
 }
 
 // Picking a value from a sweep is an edit of the scenario, not of this run.
-function seek0() {
-    S.now = 0;
+function useSwept(param, si) {
+    if (S.about.params.some((p) => p.name === param.name && p.literal)) {
+        S.now = 0;
+        setParam(param, si);
+    } else {
+        toast(`This scenario has no parameter ${param.name} to set`);
+    }
 }
 
 function sweepCsv() {
@@ -745,9 +818,9 @@ function drawProfile() {
             {},
             row("Simulated", fmtTime(S.now), "Virtual time reached"),
             row("Engine time", `${fmt(s.wall, 3)} ms`, "Real time spent inside the engine for this run, replays included"),
-            row("Speed", s.wall ? `${fmt(S.now / (s.wall / 1000), 3)}× real time` : "–", "Virtual time per engine second"),
+            row("Speed", s.wall ? `${fmt(s.covered / (s.wall / 1000), 3)}× real time` : "–", "Virtual time per engine second"),
             row("Handler runs", grouped(events), "Every, when, at and on handlers executed"),
-            row("Cost per handler run", events ? `${fmt((s.wall * 1e6) / events, 3)} ns` : "–", "Includes solver, recording and rewind points"),
+            row("Cost per handler run", s.handled ? `${fmt((s.wall * 1e6) / s.handled, 3)} ns` : "–", "Includes solver, recording and rewind points"),
             row("Solver evaluations", grouped(s.evals), "Times the derivatives were computed"),
             row("Compile", `${fmt(S.compileMs, 3)} ms`, "Scenario text to running world"),
             row("World", fmtBytes(s.bytes), `${S.about.slots} stored values in ${S.about.islands} independent groups`),

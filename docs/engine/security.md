@@ -13,7 +13,7 @@ one that reports a fatal error.
 
 | Threat | Control | Checked by |
 | --- | --- | --- |
-| Endless computation | `--max-work`, `Limits::work`, event budget per call; loops within one instant stop at 1,000 deltas | error tests |
+| Endless computation | `--max-work`, `Limits::work`, also inside one long integration; compile-time work is bounded; loops within one instant stop at 1,000 deltas | error tests |
 | Memory exhaustion | limits on source, nodes, nesting, slots, edges, code, queue, rows, notes | error tests |
 | Parser or index bugs | 3,000 damaged scenarios and 3,000 damaged snapshots per run, under ASan, UBSan and bounds checks | `damage` test |
 | Forged snapshots | every index is range-checked; half of the damaged ones carry a valid checksum | `damage` test |
