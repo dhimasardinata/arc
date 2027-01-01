@@ -59,7 +59,7 @@ at 1.5 s { load = load_step }
 use pid = Pid(target = target, actual = motor.speed)
 use motor = Motor(volts = pid.output, load = load)
 
-let error = target - motor.speed
+let error [rad/s] = target - motor.speed
 var settled = 0 s
 every 1 ms {
     if time < 1.5 s and target > 0 rad/s and abs(error) > 0.02 * target { settled = time - 0.1 s }

@@ -103,6 +103,7 @@ struct World {
     Vec<double> pace{};  // island -> next step the solver will try
     Vec<i64> reach{};    // island -> how far its next look-ahead goes
     Vec<u32> stamp{};    // island -> version of its pending plan
+    Vec<u32> blame{};    // island -> last event that changed its course
     Vec<u8> level{};     // guard -> last value of its condition
     Vec<i64> busy{};     // link -> time its transmitter is free
     Vec<u32> draws{};
@@ -157,6 +158,7 @@ struct World {
         pace.resize(p.islands(), p.syntax.step);
         reach.resize(p.islands(), horizon);
         stamp.resize(p.islands(), 0U);
+        blame.resize(p.islands(), 0U);
         level.resize(p.guard_count, u8{0U});
         busy.resize(p.link_count, 0);
         draws.resize(p.draws, 0U);
@@ -227,6 +229,7 @@ struct World {
     }
 
     u32 running_cause{};
+    u32 origin{};  // what new events blame: this event, or for the solver's own steps, whatever disturbed it
 
     [[nodiscard]] double draw_unit() noexcept
     {
@@ -688,13 +691,17 @@ struct World {
     void replan(const u32 island) noexcept
     {
         ++stamp[island];
+        // Reading a state can trigger this too, but a reader changes nothing.
+        const u32 was = origin;
+        origin = blame[island];
         t = seconds(core.now);
         for (u32 i = p.island_guard_at[island]; i < p.island_guard_at[island + 1U]; ++i) {
             edge(p.island_guards[i]);
         }
         if (core.failed == 0U) {
-            push(Event{.time = core.now, .rank = rank(delta_plan, unit_step, island), .cause = core.id, .stamp = stamp[island]});
+            push(Event{.time = core.now, .rank = rank(delta_plan, unit_step, island), .cause = origin, .stamp = stamp[island]});
         }
+        origin = was;
     }
 
     // Integrates ahead with inputs frozen. If a condition turns true within
@@ -745,7 +752,7 @@ struct World {
         }
         t = seconds(core.now);
         if (core.failed == 0U) {
-            push(Event{.time = core.now + high, .rank = rank(0U, unit_step, island), .cause = core.id, .stamp = stamp[island]});
+            push(Event{.time = core.now + high, .rank = rank(0U, unit_step, island), .cause = origin, .stamp = stamp[island]});
         }
     }
 
@@ -777,6 +784,7 @@ struct World {
             v[slot] = value;
             pace[island] = p.syntax.step;
             if (guarded(island)) {
+                blame[island] = core.id;
                 touch(island);
             }
             return;
@@ -793,6 +801,7 @@ struct World {
                     refresh(reader);
                 }
                 if (guarded(reader)) {
+                    blame[reader] = core.id;
                     touch(reader);
                 }
             } else if (guard_mark[reader & ~guard_bit] == 0U) {
@@ -915,7 +924,7 @@ struct World {
         if (deep(delta)) {
             return;
         }
-        push(Event{.time = arrive, .rank = rank(delta, unit_arrive, item), .seq = core.seq++, .load = slot, .cause = core.id});
+        push(Event{.time = arrive, .rank = rank(delta, unit_arrive, item), .seq = core.seq++, .load = slot, .cause = origin});
     }
 
     // ---- events ----------------------------------------------------------
@@ -942,7 +951,7 @@ struct World {
     void schedule(const i64 time, const u32 delta, const u32 unit, const u32 element) noexcept
     {
         if (!deep(delta)) {
-            push(Event{.time = time, .rank = rank(delta, unit, element), .cause = core.id});
+            push(Event{.time = time, .rank = rank(delta, unit, element), .cause = origin});
         }
     }
 
@@ -972,7 +981,7 @@ struct World {
             return;
         }
         if (wait <= 9e9 - seconds(core.now)) {
-            push(Event{.time = core.now + nanos(wait), .rank = rank(0U, at + 1U, element), .cause = core.id});
+            push(Event{.time = core.now + nanos(wait), .rank = rank(0U, at + 1U, element)});
         }
     }
 
@@ -1122,6 +1131,22 @@ struct World {
         unlook();
     }
 
+    // Writes time and every column as of now, without disturbing the run.
+    void sample(Vec<double>& row) noexcept
+    {
+        row.clear();
+        row.resize(1U + p.columns.len, 0.0);
+        if (core.failed != 0U) {
+            return;
+        }
+        look();
+        task = none;
+        row[0] = t;
+        out = row.ptr + 1U;
+        exec(p.record, 0U, regs.ptr);
+        unlook();
+    }
+
     [[nodiscard]] bool idle() const noexcept
     {
         return oracle.scan ? scan.size() == 0U : heap.size() == 0U;
@@ -1150,6 +1175,7 @@ struct World {
             const u32 unit = static_cast<u32>(event.rank >> 32U) & 0xfffffU;
             const u32 element = static_cast<u32>(event.rank);
             ++core.id;
+            origin = unit == unit_step ? event.cause : core.id;
             if (oracle.eager) {
                 for (u32 i = 0U; i < p.islands(); ++i) {
                     if (clock[i] != core.now && !guarded(i)) {
@@ -1267,7 +1293,7 @@ struct World {
             core.free = loads[slot].next;
             loads[slot] = load;
         }
-        push(Event{.time = at, .rank = rank(0U, unit_poke, 0U), .seq = core.pokes++, .load = slot, .cause = core.id});
+        push(Event{.time = at, .rank = rank(0U, unit_poke, 0U), .seq = core.pokes++, .load = slot});
         return core.failed == 0U;
     }
 
@@ -1283,7 +1309,13 @@ struct World {
 
     // ---- snapshots -------------------------------------------------------
 
-    static constexpr u64 magic = 0x31305041'4e534341ULL;  // "ACSNAP01"
+    static constexpr u64 magic = 0x32305041'4e534341ULL;  // "ACSNAP02"
+
+    // In the order sections() visits them: arrays of fixed size, then the rest.
+    static constexpr u32 fixed_sections = 9U;
+    static constexpr u32 load_section = fixed_sections;
+    static constexpr u32 queue_section = fixed_sections + 1U;
+    static constexpr u32 section_count = fixed_sections + 2U;
 
     template <typename Fn>
     void sections(Fn&& fn) noexcept
@@ -1296,6 +1328,7 @@ struct World {
         fn(level);
         fn(busy);
         fn(draws);
+        fn(blame);
         fn(loads);
         fn(oracle.scan ? scan.items : heap.items);
     }
@@ -1357,17 +1390,17 @@ struct World {
         copy(&next, from + 24U, sizeof(Core));
         u32 at = 24U + sizeof(Core);
         bool good = true;
-        const u32 fixed[8] = {v.len, clock.len, pace.len, stamp.len, reach.len, level.len, busy.len, draws.len};
+        const u32 fixed[fixed_sections] = {v.len, clock.len, pace.len, stamp.len, reach.len, level.len, busy.len, draws.len, blame.len};
         u32 section = 0U;
-        const u8* spots[10]{};
-        u32 counts[10]{};
+        const u8* spots[section_count]{};
+        u32 counts[section_count]{};
         sections([&](const auto& part) {
             u64 count = 0U;
             if (good && bytes - at >= 8U) {
                 copy(&count, from + at, 8U);
                 at += 8U;
                 const u64 need = (count * sizeof(*part.ptr) + 7U) & ~u64{7U};
-                good = count < 0xffffffffU && need <= bytes - at && (section >= 8U || count == fixed[section]);
+                good = count < 0xffffffffU && need <= bytes - at && (section >= fixed_sections || count == fixed[section]);
                 if (good) {
                     spots[section] = from + at;
                     counts[section] = static_cast<u32>(count);
@@ -1378,11 +1411,11 @@ struct World {
             }
             ++section;
         });
-        good = good && at == bytes && counts[9] <= limits.queue && next.now >= 0 && (next.free == none || next.free < counts[8]);
-        for (u32 i = 0U; good && i < counts[8]; ++i) {
+        good = good && at == bytes && counts[queue_section] <= limits.queue && next.now >= 0 && (next.free == none || next.free < counts[load_section]);
+        for (u32 i = 0U; good && i < counts[load_section]; ++i) {
             Load load{};
-            copy(&load, spots[8] + size_t{i} * sizeof(Load), sizeof(Load));
-            good = load.count <= 4U && (load.next == none || load.next < counts[8]) && (load.link == none || (load.link < p.links.len && load.link_item < p.blocks[p.links[load.link].block].count));
+            copy(&load, spots[load_section] + size_t{i} * sizeof(Load), sizeof(Load));
+            good = load.count <= 4U && (load.next == none || load.next < counts[load_section]) && (load.link == none || (load.link < p.links.len && load.link_item < p.blocks[p.links[load.link].block].count));
             for (u32 k = 0U; good && k < load.count; ++k) {
                 good = load.slot[k] < p.slots;
                 if (good && load.on[k] != none) {
@@ -1394,16 +1427,16 @@ struct World {
                 }
             }
         }
-        for (u32 i = 0U; good && i < counts[9]; ++i) {
+        for (u32 i = 0U; good && i < counts[queue_section]; ++i) {
             Event event{};
-            copy(&event, spots[9] + size_t{i} * sizeof(Event), sizeof(Event));
+            copy(&event, spots[queue_section] + size_t{i} * sizeof(Event), sizeof(Event));
             const u32 unit = static_cast<u32>(event.rank >> 32U) & 0xfffffU;
             const u32 element = static_cast<u32>(event.rank);
             good = event.time >= next.now;
             if (unit == unit_step) {
                 good = good && element < p.islands();
             } else if (unit == unit_arrive || unit == unit_poke) {
-                good = good && event.load < counts[8];
+                good = good && event.load < counts[load_section];
             } else {
                 good = good && unit <= p.tasks.len && element < p.blocks[p.tasks[unit - 1U].block].count && p.tasks[unit - 1U].job != Job::on;
             }

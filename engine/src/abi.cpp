@@ -14,6 +14,7 @@ struct Session {
     World* world{};
     Text text{};
     Vec<u8> image{};
+    Vec<double> row{};
 };
 
 // Placement construction without <new>.
@@ -223,6 +224,25 @@ ARC_API const u8* arc_image(const Session* s)
 ARC_API u32 arc_restore(Session* s, const u8* bytes, const u32 size)
 {
     return s->world->restore(bytes, size) ? 1U : 0U;
+}
+
+// Time and every column as of now: one row, valid until the next call.
+ARC_API const double* arc_sample(Session* s)
+{
+    s->world->sample(s->row);
+    return s->row.ptr;
+}
+
+// Whether to note every handler run and arrival, for tracing causes.
+ARC_API void arc_trace(Session* s, const u32 on)
+{
+    s->world->chatty = on != 0U;
+}
+
+// Derivative evaluations so far, a machine-independent measure of solver work.
+ARC_API double arc_evals(const Session* s)
+{
+    return static_cast<double>(s->world->evals);
 }
 
 ARC_API double arc_bytes(const Session* s)

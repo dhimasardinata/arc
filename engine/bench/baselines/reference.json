@@ -1,0 +1,2692 @@
+{
+ "machine": {
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "cores": 4,
+  "system": "Linux x86_64",
+  "compiler": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+  "flags": "-std=gnu++23 -O2 -ffp-contract=off -Iengine/include",
+  "commit": "34a4032",
+  "dirty": false
+ },
+ "results": {
+  "build/scale_bench": {
+   "unit": "s",
+   "samples": [
+    4.274731954999879
+   ],
+   "median": 4.274731954999879
+  },
+  "size/arc-sim": {
+   "unit": "bytes",
+   "samples": [
+    315560
+   ],
+   "median": 315560
+  },
+  "size/libarc.so": {
+   "unit": "bytes",
+   "samples": [
+    229376
+   ],
+   "median": 229376
+  },
+  "size/arc.wasm": {
+   "unit": "bytes",
+   "samples": [
+    219861
+   ],
+   "median": 219861
+  },
+  "timers/1/time": {
+   "unit": "ns/event",
+   "samples": [
+    51.56426811218262,
+    51.201720237731934,
+    51.24381971359253
+   ],
+   "median": 51.24381971359253
+  },
+  "timers/1/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    19393274.38575123,
+    19530593.803429928,
+    19514548.39996535
+   ],
+   "median": 19514548.39996535
+  },
+  "timers/1/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "timers/1/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    968,
+    968,
+    968
+   ],
+   "median": 968
+  },
+  "timers/1/compile": {
+   "unit": "ms",
+   "samples": [
+    0.025941000000000002,
+    0.033266000000000004,
+    0.03364
+   ],
+   "median": 0.033266000000000004
+  },
+  "timers/1/start": {
+   "unit": "ms",
+   "samples": [
+    0.002762,
+    0.002915,
+    0.002693
+   ],
+   "median": 0.002762
+  },
+  "timers/1/save": {
+   "unit": "us",
+   "samples": [
+    0.181,
+    0.174,
+    0.173
+   ],
+   "median": 0.174
+  },
+  "timers/1/restore": {
+   "unit": "us",
+   "samples": [
+    0.114,
+    0.118,
+    0.11
+   ],
+   "median": 0.114
+  },
+  "timers/1/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    256,
+    256,
+    256
+   ],
+   "median": 256
+  },
+  "timers/1/peak": {
+   "unit": "MB",
+   "samples": [
+    3.76171875,
+    3.75,
+    3.75
+   ],
+   "median": 3.75
+  },
+  "timers/100/time": {
+   "unit": "ns/event",
+   "samples": [
+    58.84418850638522,
+    54.88109577370197,
+    55.63003551065779
+   ],
+   "median": 55.63003551065779
+  },
+  "timers/100/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    24379829.983645655,
+    26140354.7266399,
+    25788430.622813817
+   ],
+   "median": 25788430.622813817
+  },
+  "timers/100/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "timers/100/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    67.12,
+    67.12,
+    67.12
+   ],
+   "median": 67.12
+  },
+  "timers/100/compile": {
+   "unit": "ms",
+   "samples": [
+    0.034792000000000003,
+    0.032068,
+    0.033182
+   ],
+   "median": 0.033182
+  },
+  "timers/100/start": {
+   "unit": "ms",
+   "samples": [
+    0.012659,
+    0.012386,
+    0.012864
+   ],
+   "median": 0.012659
+  },
+  "timers/100/save": {
+   "unit": "us",
+   "samples": [
+    1.1829999999999998,
+    1.186,
+    1.184
+   ],
+   "median": 1.184
+  },
+  "timers/100/restore": {
+   "unit": "us",
+   "samples": [
+    1.316,
+    1.321,
+    1.32
+   ],
+   "median": 1.32
+  },
+  "timers/100/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    54,
+    54,
+    54
+   ],
+   "median": 54
+  },
+  "timers/100/peak": {
+   "unit": "MB",
+   "samples": [
+    3.79296875,
+    3.77734375,
+    3.8046875
+   ],
+   "median": 3.79296875
+  },
+  "timers/1000/time": {
+   "unit": "ns/event",
+   "samples": [
+    68.41065966471278,
+    78.0803431943597,
+    67.36691664839573
+   ],
+   "median": 68.41065966471278
+  },
+  "timers/1000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    21088176.906409547,
+    18476559.326878734,
+    21414904.601070154
+   ],
+   "median": 21088176.906409547
+  },
+  "timers/1000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "timers/1000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    53.384,
+    53.384,
+    53.384
+   ],
+   "median": 53.384
+  },
+  "timers/1000/compile": {
+   "unit": "ms",
+   "samples": [
+    0.050782,
+    0.048591,
+    0.06383100000000001
+   ],
+   "median": 0.050782
+  },
+  "timers/1000/start": {
+   "unit": "ms",
+   "samples": [
+    0.064448,
+    0.066203,
+    0.09223
+   ],
+   "median": 0.066203
+  },
+  "timers/1000/save": {
+   "unit": "us",
+   "samples": [
+    11.005,
+    11.18,
+    11.021
+   ],
+   "median": 11.021
+  },
+  "timers/1000/restore": {
+   "unit": "us",
+   "samples": [
+    12.756,
+    14.25,
+    12.774
+   ],
+   "median": 12.774
+  },
+  "timers/1000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    52.2,
+    52.2,
+    52.2
+   ],
+   "median": 52.2
+  },
+  "timers/1000/peak": {
+   "unit": "MB",
+   "samples": [
+    3.875,
+    3.91796875,
+    3.90625
+   ],
+   "median": 3.90625
+  },
+  "timers/10000/time": {
+   "unit": "ns/event",
+   "samples": [
+    98.65224359335589,
+    101.46187739636328,
+    98.85524162554859
+   ],
+   "median": 98.85524162554859
+  },
+  "timers/10000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    14623163.3649544,
+    14218225.715943899,
+    14593134.877453838
+   ],
+   "median": 14593134.877453838
+  },
+  "timers/10000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "timers/10000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    72.4904,
+    72.4904,
+    72.4904
+   ],
+   "median": 72.4904
+  },
+  "timers/10000/compile": {
+   "unit": "ms",
+   "samples": [
+    0.17921199999999998,
+    0.214847,
+    0.151696
+   ],
+   "median": 0.17921199999999998
+  },
+  "timers/10000/start": {
+   "unit": "ms",
+   "samples": [
+    0.6780240000000001,
+    0.635216,
+    0.6211180000000001
+   ],
+   "median": 0.635216
+  },
+  "timers/10000/save": {
+   "unit": "us",
+   "samples": [
+    110.113,
+    110.169,
+    110.004
+   ],
+   "median": 110.113
+  },
+  "timers/10000/restore": {
+   "unit": "us",
+   "samples": [
+    127.65500000000002,
+    128.326,
+    127.76599999999999
+   ],
+   "median": 127.76599999999999
+  },
+  "timers/10000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    52.02,
+    52.02,
+    52.02
+   ],
+   "median": 52.02
+  },
+  "timers/10000/peak": {
+   "unit": "MB",
+   "samples": [
+    5.05859375,
+    5.0390625,
+    5.0546875
+   ],
+   "median": 5.0546875
+  },
+  "timers/100000/time": {
+   "unit": "ns/event",
+   "samples": [
+    175.6168261624107,
+    164.79666839459983,
+    165.62576438504362
+   ],
+   "median": 165.62576438504362
+  },
+  "timers/100000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    8213612.487738231,
+    8752898.772022735,
+    8709083.16577579
+   ],
+   "median": 8709083.16577579
+  },
+  "timers/100000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "timers/100000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    61.9492,
+    61.9492,
+    61.9492
+   ],
+   "median": 61.9492
+  },
+  "timers/100000/compile": {
+   "unit": "ms",
+   "samples": [
+    1.3805880000000001,
+    1.116081,
+    1.434059
+   ],
+   "median": 1.3805880000000001
+  },
+  "timers/100000/start": {
+   "unit": "ms",
+   "samples": [
+    6.055394000000001,
+    5.880079,
+    5.812815
+   ],
+   "median": 5.880079
+  },
+  "timers/100000/save": {
+   "unit": "us",
+   "samples": [
+    1382.681,
+    1384.3110000000001,
+    1410.335
+   ],
+   "median": 1384.3110000000001
+  },
+  "timers/100000/restore": {
+   "unit": "us",
+   "samples": [
+    1610.937,
+    1613.01,
+    1577.196
+   ],
+   "median": 1610.937
+  },
+  "timers/100000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    52.002,
+    52.002,
+    52.002
+   ],
+   "median": 52.002
+  },
+  "timers/100000/peak": {
+   "unit": "MB",
+   "samples": [
+    16.22265625,
+    16.22265625,
+    16.21875
+   ],
+   "median": 16.22265625
+  },
+  "timers/1000000/time": {
+   "unit": "ns/event",
+   "samples": [
+    647.3217533564933,
+    648.5935308129384,
+    686.8652182695635
+   ],
+   "median": 648.5935308129384
+  },
+  "timers/1000000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    3089647.442925592,
+    3083589.18952095,
+    2911773.58644923
+   ],
+   "median": 3083589.18952095
+  },
+  "timers/1000000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "timers/1000000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    53.555048,
+    53.555048,
+    53.555048
+   ],
+   "median": 53.555048
+  },
+  "timers/1000000/compile": {
+   "unit": "ms",
+   "samples": [
+    13.382544999999999,
+    14.686625999999999,
+    14.647791999999999
+   ],
+   "median": 14.647791999999999
+  },
+  "timers/1000000/start": {
+   "unit": "ms",
+   "samples": [
+    61.687562,
+    63.34023499999999,
+    62.183663
+   ],
+   "median": 62.183663
+  },
+  "timers/1000000/save": {
+   "unit": "us",
+   "samples": [
+    31537.376,
+    31452.817000000003,
+    31417.528
+   ],
+   "median": 31452.817000000003
+  },
+  "timers/1000000/restore": {
+   "unit": "us",
+   "samples": [
+    37555.984000000004,
+    36932.520000000004,
+    39151.928
+   ],
+   "median": 37555.984000000004
+  },
+  "timers/1000000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    52.0002,
+    52.0002,
+    52.0002
+   ],
+   "median": 52.0002
+  },
+  "timers/1000000/peak": {
+   "unit": "MB",
+   "samples": [
+    126.23046875,
+    126.2265625,
+    126.22265625
+   ],
+   "median": 126.2265625
+  },
+  "cohort/1/time": {
+   "unit": "ns/event",
+   "samples": [
+    52.080689430236816,
+    51.507540702819824,
+    51.496368408203125
+   ],
+   "median": 51.507540702819824
+  },
+  "cohort/1/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    19200974.69791603,
+    19414633.010138147,
+    19418845.074145168
+   ],
+   "median": 19414633.010138147
+  },
+  "cohort/1/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "cohort/1/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    968,
+    968,
+    968
+   ],
+   "median": 968
+  },
+  "cohort/1/compile": {
+   "unit": "ms",
+   "samples": [
+    0.028659,
+    0.026256,
+    0.026628
+   ],
+   "median": 0.026628
+  },
+  "cohort/1/start": {
+   "unit": "ms",
+   "samples": [
+    0.004533,
+    0.01417,
+    0.003663
+   ],
+   "median": 0.004533
+  },
+  "cohort/1/save": {
+   "unit": "us",
+   "samples": [
+    0.158,
+    0.174,
+    0.16899999999999998
+   ],
+   "median": 0.16899999999999998
+  },
+  "cohort/1/restore": {
+   "unit": "us",
+   "samples": [
+    0.109,
+    0.12200000000000001,
+    0.109
+   ],
+   "median": 0.109
+  },
+  "cohort/1/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    248,
+    248,
+    248
+   ],
+   "median": 248
+  },
+  "cohort/1/peak": {
+   "unit": "MB",
+   "samples": [
+    3.77734375,
+    3.78515625,
+    3.75
+   ],
+   "median": 3.77734375
+  },
+  "cohort/100/time": {
+   "unit": "ns/event",
+   "samples": [
+    18.388515968322753,
+    18.096997146606444,
+    18.996075592041016
+   ],
+   "median": 18.388515968322753
+  },
+  "cohort/100/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    54381767.496771604,
+    55257786.24480362,
+    52642452.12937458
+   ],
+   "median": 54381767.496771604
+  },
+  "cohort/100/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "cohort/100/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    20.72,
+    20.72,
+    20.72
+   ],
+   "median": 20.72
+  },
+  "cohort/100/compile": {
+   "unit": "ms",
+   "samples": [
+    0.029012,
+    0.029431,
+    0.029522999999999997
+   ],
+   "median": 0.029431
+  },
+  "cohort/100/start": {
+   "unit": "ms",
+   "samples": [
+    0.003657,
+    0.004156,
+    0.003643
+   ],
+   "median": 0.003657
+  },
+  "cohort/100/save": {
+   "unit": "us",
+   "samples": [
+    0.389,
+    0.39,
+    0.38799999999999996
+   ],
+   "median": 0.389
+  },
+  "cohort/100/restore": {
+   "unit": "us",
+   "samples": [
+    0.342,
+    0.34299999999999997,
+    0.34299999999999997
+   ],
+   "median": 0.34299999999999997
+  },
+  "cohort/100/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    14.32,
+    14.32,
+    14.32
+   ],
+   "median": 14.32
+  },
+  "cohort/100/peak": {
+   "unit": "MB",
+   "samples": [
+    3.77734375,
+    3.78515625,
+    3.79296875
+   ],
+   "median": 3.78515625
+  },
+  "cohort/1000/time": {
+   "unit": "ns/event",
+   "samples": [
+    17.95233184814453,
+    17.352404235839845,
+    17.284332397460936
+   ],
+   "median": 17.352404235839845
+  },
+  "cohort/1000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    55703070.13366374,
+    57628901.81722421,
+    57855864.895707496
+   ],
+   "median": 57628901.81722421
+  },
+  "cohort/1000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "cohort/1000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    12.872,
+    12.872,
+    12.872
+   ],
+   "median": 12.872
+  },
+  "cohort/1000/compile": {
+   "unit": "ms",
+   "samples": [
+    0.038965,
+    0.037635999999999996,
+    0.038402000000000006
+   ],
+   "median": 0.038402000000000006
+  },
+  "cohort/1000/start": {
+   "unit": "ms",
+   "samples": [
+    0.011821000000000002,
+    0.011243999999999999,
+    0.011302
+   ],
+   "median": 0.011302
+  },
+  "cohort/1000/save": {
+   "unit": "us",
+   "samples": [
+    2.537,
+    2.5330000000000004,
+    2.532
+   ],
+   "median": 2.5330000000000004
+  },
+  "cohort/1000/restore": {
+   "unit": "us",
+   "samples": [
+    2.5,
+    2.496,
+    2.5
+   ],
+   "median": 2.5
+  },
+  "cohort/1000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    12.232,
+    12.232,
+    12.232
+   ],
+   "median": 12.232
+  },
+  "cohort/1000/peak": {
+   "unit": "MB",
+   "samples": [
+    3.79296875,
+    3.80859375,
+    3.80078125
+   ],
+   "median": 3.80078125
+  },
+  "cohort/10000/time": {
+   "unit": "ns/event",
+   "samples": [
+    17.251653759765624,
+    18.10029814453125,
+    17.201366015625
+   ],
+   "median": 17.251653759765624
+  },
+  "cohort/10000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    57965457.33674553,
+    55247708.74020856,
+    58134917.8368533
+   ],
+   "median": 57965457.33674553
+  },
+  "cohort/10000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "cohort/10000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    12.0872,
+    12.0872,
+    12.0872
+   ],
+   "median": 12.0872
+  },
+  "cohort/10000/compile": {
+   "unit": "ms",
+   "samples": [
+    0.108628,
+    0.10251600000000001,
+    0.096617
+   ],
+   "median": 0.10251600000000001
+  },
+  "cohort/10000/start": {
+   "unit": "ms",
+   "samples": [
+    0.134297,
+    0.099333,
+    0.134076
+   ],
+   "median": 0.134076
+  },
+  "cohort/10000/save": {
+   "unit": "us",
+   "samples": [
+    25.326999999999998,
+    25.259,
+    25.282
+   ],
+   "median": 25.282
+  },
+  "cohort/10000/restore": {
+   "unit": "us",
+   "samples": [
+    25.269000000000002,
+    25.273,
+    25.281000000000002
+   ],
+   "median": 25.273
+  },
+  "cohort/10000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    12.0232,
+    12.0232,
+    12.0232
+   ],
+   "median": 12.0232
+  },
+  "cohort/10000/peak": {
+   "unit": "MB",
+   "samples": [
+    4.07421875,
+    4.06640625,
+    4.0546875
+   ],
+   "median": 4.06640625
+  },
+  "cohort/100000/time": {
+   "unit": "ns/event",
+   "samples": [
+    17.17753640625,
+    17.1455185546875,
+    17.063688515625
+   ],
+   "median": 17.1455185546875
+  },
+  "cohort/100000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    58215565.74528073,
+    58324278.54604636,
+    58603976.4546987
+   ],
+   "median": 58324278.54604636
+  },
+  "cohort/100000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "cohort/100000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    12.00872,
+    12.00872,
+    12.00872
+   ],
+   "median": 12.00872
+  },
+  "cohort/100000/compile": {
+   "unit": "ms",
+   "samples": [
+    0.605769,
+    0.674017,
+    0.7644420000000001
+   ],
+   "median": 0.674017
+  },
+  "cohort/100000/start": {
+   "unit": "ms",
+   "samples": [
+    1.0911250000000001,
+    1.061541,
+    1.082165
+   ],
+   "median": 1.082165
+  },
+  "cohort/100000/save": {
+   "unit": "us",
+   "samples": [
+    272.736,
+    283.097,
+    271.586
+   ],
+   "median": 272.736
+  },
+  "cohort/100000/restore": {
+   "unit": "us",
+   "samples": [
+    265.973,
+    273.107,
+    264.675
+   ],
+   "median": 265.973
+  },
+  "cohort/100000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    12.00232,
+    12.00232,
+    12.00232
+   ],
+   "median": 12.00232
+  },
+  "cohort/100000/peak": {
+   "unit": "MB",
+   "samples": [
+    6.8125,
+    6.83984375,
+    6.83984375
+   ],
+   "median": 6.83984375
+  },
+  "cohort/1000000/time": {
+   "unit": "ns/event",
+   "samples": [
+    17.87498275,
+    18.0832,
+    17.8572498125
+   ],
+   "median": 17.87498275
+  },
+  "cohort/1000000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    55944109.932078116,
+    55299946.91205096,
+    55999664.59000894
+   ],
+   "median": 55944109.932078116
+  },
+  "cohort/1000000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "cohort/1000000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    12.000872,
+    12.000872,
+    12.000872
+   ],
+   "median": 12.000872
+  },
+  "cohort/1000000/compile": {
+   "unit": "ms",
+   "samples": [
+    6.763413,
+    6.165051,
+    6.913578
+   ],
+   "median": 6.763413
+  },
+  "cohort/1000000/start": {
+   "unit": "ms",
+   "samples": [
+    11.065313999999999,
+    10.802259999999999,
+    11.437157
+   ],
+   "median": 11.065313999999999
+  },
+  "cohort/1000000/save": {
+   "unit": "us",
+   "samples": [
+    3231.412,
+    3236.775,
+    3315.7999999999997
+   ],
+   "median": 3236.775
+  },
+  "cohort/1000000/restore": {
+   "unit": "us",
+   "samples": [
+    3311.2839999999997,
+    3237.3179999999998,
+    3349.634
+   ],
+   "median": 3311.2839999999997
+  },
+  "cohort/1000000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    12.000232,
+    12.000232,
+    12.000232
+   ],
+   "median": 12.000232
+  },
+  "cohort/1000000/peak": {
+   "unit": "MB",
+   "samples": [
+    34.2890625,
+    34.296875,
+    34.30078125
+   ],
+   "median": 34.296875
+  },
+  "tanks/1/time": {
+   "unit": "ns/event",
+   "samples": [
+    317.02622413635254,
+    309.61743545532227,
+    318.27314949035645
+   ],
+   "median": 317.02622413635254
+  },
+  "tanks/1/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    3154313.188835449,
+    3229792.2709985753,
+    3141955.272071418
+   ],
+   "median": 3154313.188835449
+  },
+  "tanks/1/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "tanks/1/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    1192,
+    1192,
+    1192
+   ],
+   "median": 1192
+  },
+  "tanks/1/compile": {
+   "unit": "ms",
+   "samples": [
+    0.038553000000000004,
+    0.043943,
+    0.036152000000000004
+   ],
+   "median": 0.038553000000000004
+  },
+  "tanks/1/start": {
+   "unit": "ms",
+   "samples": [
+    0.004892,
+    0.00453,
+    0.003941
+   ],
+   "median": 0.00453
+  },
+  "tanks/1/save": {
+   "unit": "us",
+   "samples": [
+    0.19,
+    0.189,
+    0.18300000000000002
+   ],
+   "median": 0.189
+  },
+  "tanks/1/restore": {
+   "unit": "us",
+   "samples": [
+    0.149,
+    0.149,
+    0.156
+   ],
+   "median": 0.149
+  },
+  "tanks/1/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    288,
+    288,
+    288
+   ],
+   "median": 288
+  },
+  "tanks/1/peak": {
+   "unit": "MB",
+   "samples": [
+    3.78515625,
+    3.77734375,
+    3.78125
+   ],
+   "median": 3.78125
+  },
+  "tanks/100/time": {
+   "unit": "ns/event",
+   "samples": [
+    325.95272565204715,
+    341.2989693158923,
+    321.1449892606061
+   ],
+   "median": 325.95272565204715
+  },
+  "tanks/100/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    4401265.243410384,
+    4203365.762524247,
+    4467154.868927653
+   ],
+   "median": 4401265.243410384
+  },
+  "tanks/100/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "tanks/100/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    95.12,
+    95.12,
+    95.12
+   ],
+   "median": 95.12
+  },
+  "tanks/100/compile": {
+   "unit": "ms",
+   "samples": [
+    0.046669999999999996,
+    0.047550999999999996,
+    0.04333
+   ],
+   "median": 0.046669999999999996
+  },
+  "tanks/100/start": {
+   "unit": "ms",
+   "samples": [
+    0.007498,
+    0.007459,
+    0.013977
+   ],
+   "median": 0.007498
+  },
+  "tanks/100/save": {
+   "unit": "us",
+   "samples": [
+    1.744,
+    1.746,
+    1.743
+   ],
+   "median": 1.744
+  },
+  "tanks/100/restore": {
+   "unit": "us",
+   "samples": [
+    1.9949999999999999,
+    1.9860000000000002,
+    2.004
+   ],
+   "median": 1.9949999999999999
+  },
+  "tanks/100/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    82,
+    82,
+    82
+   ],
+   "median": 82
+  },
+  "tanks/100/peak": {
+   "unit": "MB",
+   "samples": [
+    3.80078125,
+    3.80859375,
+    3.80078125
+   ],
+   "median": 3.80078125
+  },
+  "tanks/1000/time": {
+   "unit": "ns/event",
+   "samples": [
+    336.35366092473026,
+    343.57390952751945,
+    353.6954010033714
+   ],
+   "median": 343.57390952751945
+  },
+  "tanks/1000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    4289073.806888883,
+    4198938.385360408,
+    4078779.8564270684
+   ],
+   "median": 4198938.385360408
+  },
+  "tanks/1000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "tanks/1000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    81.384,
+    81.384,
+    81.384
+   ],
+   "median": 81.384
+  },
+  "tanks/1000/compile": {
+   "unit": "ms",
+   "samples": [
+    0.10238799999999999,
+    0.10208300000000001,
+    0.16537100000000002
+   ],
+   "median": 0.10238799999999999
+  },
+  "tanks/1000/start": {
+   "unit": "ms",
+   "samples": [
+    0.06172999999999999,
+    0.058084000000000004,
+    0.170185
+   ],
+   "median": 0.06172999999999999
+  },
+  "tanks/1000/save": {
+   "unit": "us",
+   "samples": [
+    16.852,
+    16.883,
+    16.851
+   ],
+   "median": 16.852
+  },
+  "tanks/1000/restore": {
+   "unit": "us",
+   "samples": [
+    19.259,
+    19.262,
+    19.272000000000002
+   ],
+   "median": 19.262
+  },
+  "tanks/1000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    80.2,
+    80.2,
+    80.2
+   ],
+   "median": 80.2
+  },
+  "tanks/1000/peak": {
+   "unit": "MB",
+   "samples": [
+    3.9921875,
+    3.98828125,
+    3.984375
+   ],
+   "median": 3.98828125
+  },
+  "tanks/10000/time": {
+   "unit": "ns/event",
+   "samples": [
+    378.16297390781006,
+    376.107090570363,
+    389.25663349776903
+   ],
+   "median": 378.16297390781006
+  },
+  "tanks/10000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    3814799.711585644,
+    3835652.2383243805,
+    3706079.4335933947
+   ],
+   "median": 3814799.711585644
+  },
+  "tanks/10000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "tanks/10000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    100.4904,
+    100.4904,
+    100.4904
+   ],
+   "median": 100.4904
+  },
+  "tanks/10000/compile": {
+   "unit": "ms",
+   "samples": [
+    0.678682,
+    0.6655380000000001,
+    0.606049
+   ],
+   "median": 0.6655380000000001
+  },
+  "tanks/10000/start": {
+   "unit": "ms",
+   "samples": [
+    0.6468710000000001,
+    0.695337,
+    0.695705
+   ],
+   "median": 0.695337
+  },
+  "tanks/10000/save": {
+   "unit": "us",
+   "samples": [
+    170.219,
+    175.668,
+    170.074
+   ],
+   "median": 170.219
+  },
+  "tanks/10000/restore": {
+   "unit": "us",
+   "samples": [
+    195.188,
+    219.515,
+    195.179
+   ],
+   "median": 195.188
+  },
+  "tanks/10000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    80.02,
+    80.02,
+    80.02
+   ],
+   "median": 80.02
+  },
+  "tanks/10000/peak": {
+   "unit": "MB",
+   "samples": [
+    5.80859375,
+    5.796875,
+    5.7890625
+   ],
+   "median": 5.796875
+  },
+  "tanks/100000/time": {
+   "unit": "ns/event",
+   "samples": [
+    775.7516790840019,
+    556.0218024537206,
+    649.1872369824886
+   ],
+   "median": 649.1872369824886
+  },
+  "tanks/100000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    1855417.6682588123,
+    2588645.562461911,
+    2217146.7483620946
+   ],
+   "median": 2217146.7483620946
+  },
+  "tanks/100000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "tanks/100000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    89.9492,
+    89.9492,
+    89.9492
+   ],
+   "median": 89.9492
+  },
+  "tanks/100000/compile": {
+   "unit": "ms",
+   "samples": [
+    6.647068,
+    6.479498,
+    6.142881
+   ],
+   "median": 6.479498
+  },
+  "tanks/100000/start": {
+   "unit": "ms",
+   "samples": [
+    6.434858,
+    6.354447,
+    6.219253
+   ],
+   "median": 6.354447
+  },
+  "tanks/100000/save": {
+   "unit": "us",
+   "samples": [
+    2147.8320000000003,
+    2169.538,
+    2316.095
+   ],
+   "median": 2169.538
+  },
+  "tanks/100000/restore": {
+   "unit": "us",
+   "samples": [
+    2441.1620000000003,
+    2415.992,
+    2679.3089999999997
+   ],
+   "median": 2441.1620000000003
+  },
+  "tanks/100000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    80.002,
+    80.002,
+    80.002
+   ],
+   "median": 80.002
+  },
+  "tanks/100000/peak": {
+   "unit": "MB",
+   "samples": [
+    24.2265625,
+    24.20703125,
+    24.22265625
+   ],
+   "median": 24.22265625
+  },
+  "tanks/1000000/time": {
+   "unit": "ns/event",
+   "samples": [
+    1597.0718558562883,
+    1566.9239141521716,
+    1562.3653292693414
+   ],
+   "median": 1566.9239141521716
+  },
+  "tanks/1000000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    1252289.302246629,
+    1276383.6086388114,
+    1280107.771556427
+   ],
+   "median": 1276383.6086388114
+  },
+  "tanks/1000000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "tanks/1000000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    81.555048,
+    81.555048,
+    81.555048
+   ],
+   "median": 81.555048
+  },
+  "tanks/1000000/compile": {
+   "unit": "ms",
+   "samples": [
+    67.386488,
+    70.00292499999999,
+    69.673727
+   ],
+   "median": 69.673727
+  },
+  "tanks/1000000/start": {
+   "unit": "ms",
+   "samples": [
+    69.494906,
+    68.692071,
+    82.87876600000001
+   ],
+   "median": 69.494906
+  },
+  "tanks/1000000/save": {
+   "unit": "us",
+   "samples": [
+    47835.701,
+    47344.238,
+    45981.138
+   ],
+   "median": 47344.238
+  },
+  "tanks/1000000/restore": {
+   "unit": "us",
+   "samples": [
+    58424.388,
+    54859.972,
+    58417.155
+   ],
+   "median": 58417.155
+  },
+  "tanks/1000000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    80.0002,
+    80.0002,
+    80.0002
+   ],
+   "median": 80.0002
+  },
+  "tanks/1000000/peak": {
+   "unit": "MB",
+   "samples": [
+    204.71875,
+    204.69921875,
+    204.703125
+   ],
+   "median": 204.703125
+  },
+  "rooms/1/time": {
+   "unit": "ns/event",
+   "samples": [
+    15904.908371673044,
+    24051.81905744754,
+    15657.263275572946
+   ],
+   "median": 15904.908371673044
+  },
+  "rooms/1/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    5669503.7200468,
+    3749272.1182583673,
+    5759176.146758898
+   ],
+   "median": 5669503.7200468
+  },
+  "rooms/1/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "rooms/1/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    1200,
+    1200,
+    1200
+   ],
+   "median": 1200
+  },
+  "rooms/1/compile": {
+   "unit": "ms",
+   "samples": [
+    0.052712,
+    0.041999,
+    0.043787
+   ],
+   "median": 0.043787
+  },
+  "rooms/1/start": {
+   "unit": "ms",
+   "samples": [
+    0.011434,
+    0.0049570000000000005,
+    0.007880000000000002
+   ],
+   "median": 0.007880000000000002
+  },
+  "rooms/1/save": {
+   "unit": "us",
+   "samples": [
+    0.22,
+    0.201,
+    0.14700000000000002
+   ],
+   "median": 0.201
+  },
+  "rooms/1/restore": {
+   "unit": "us",
+   "samples": [
+    0.153,
+    0.16799999999999998,
+    0.157
+   ],
+   "median": 0.157
+  },
+  "rooms/1/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    304,
+    304,
+    304
+   ],
+   "median": 304
+  },
+  "rooms/1/peak": {
+   "unit": "MB",
+   "samples": [
+    3.77734375,
+    3.796875,
+    3.7890625
+   ],
+   "median": 3.7890625
+  },
+  "rooms/100/time": {
+   "unit": "ns/event",
+   "samples": [
+    15261.158598319162,
+    14920.99370914631,
+    23421.152651496534
+   ],
+   "median": 15261.158598319162
+  },
+  "rooms/100/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    5276331.196880792,
+    5396619.607412458,
+    3438042.88418366
+   ],
+   "median": 5276331.196880792
+  },
+  "rooms/100/allocations": {
+   "unit": "per event",
+   "samples": [
+    4.9147294441441e-05,
+    4.9147294441441e-05,
+    4.9147294441441e-05
+   ],
+   "median": 4.9147294441441e-05
+  },
+  "rooms/100/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    150.08,
+    150.08,
+    150.08
+   ],
+   "median": 150.08
+  },
+  "rooms/100/compile": {
+   "unit": "ms",
+   "samples": [
+    0.061574000000000004,
+    0.081812,
+    0.084366
+   ],
+   "median": 0.081812
+  },
+  "rooms/100/start": {
+   "unit": "ms",
+   "samples": [
+    0.01257,
+    0.017842,
+    0.025522
+   ],
+   "median": 0.017842
+  },
+  "rooms/100/save": {
+   "unit": "us",
+   "samples": [
+    2.007,
+    2.036,
+    2.242
+   ],
+   "median": 2.036
+  },
+  "rooms/100/restore": {
+   "unit": "us",
+   "samples": [
+    2.202,
+    2.207,
+    2.582
+   ],
+   "median": 2.207
+  },
+  "rooms/100/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    96,
+    96,
+    96
+   ],
+   "median": 96
+  },
+  "rooms/100/peak": {
+   "unit": "MB",
+   "samples": [
+    3.81640625,
+    3.83203125,
+    3.82421875
+   ],
+   "median": 3.82421875
+  },
+  "rooms/1000/time": {
+   "unit": "ns/event",
+   "samples": [
+    15623.753661313754,
+    15200.230711845774,
+    15591.92563508579
+   ],
+   "median": 15591.92563508579
+  },
+  "rooms/1000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    5146745.293521322,
+    5290148.692337753,
+    5157251.420091232
+   ],
+   "median": 5157251.420091232
+  },
+  "rooms/1000/allocations": {
+   "unit": "per event",
+   "samples": [
+    3.926341827319486e-05,
+    3.926341827319486e-05,
+    3.926341827319486e-05
+   ],
+   "median": 3.926341827319486e-05
+  },
+  "rooms/1000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    128.152,
+    128.152,
+    128.152
+   ],
+   "median": 128.152
+  },
+  "rooms/1000/compile": {
+   "unit": "ms",
+   "samples": [
+    0.180216,
+    0.173761,
+    0.170766
+   ],
+   "median": 0.173761
+  },
+  "rooms/1000/start": {
+   "unit": "ms",
+   "samples": [
+    0.105049,
+    0.11649000000000001,
+    0.101932
+   ],
+   "median": 0.105049
+  },
+  "rooms/1000/save": {
+   "unit": "us",
+   "samples": [
+    19.826,
+    19.831,
+    19.806
+   ],
+   "median": 19.826
+  },
+  "rooms/1000/restore": {
+   "unit": "us",
+   "samples": [
+    21.78,
+    21.742,
+    21.759999999999998
+   ],
+   "median": 21.759999999999998
+  },
+  "rooms/1000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    94.2,
+    94.2,
+    94.2
+   ],
+   "median": 94.2
+  },
+  "rooms/1000/peak": {
+   "unit": "MB",
+   "samples": [
+    4.1171875,
+    4.078125,
+    4.11328125
+   ],
+   "median": 4.11328125
+  },
+  "rooms/10000/time": {
+   "unit": "ns/event",
+   "samples": [
+    15330.387621373684,
+    15732.59772442962,
+    15448.309555012806
+   ],
+   "median": 15448.309555012806
+  },
+  "rooms/10000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    4973747.608117974,
+    4846591.777080041,
+    4935781.38707006
+   ],
+   "median": 4935781.38707006
+  },
+  "rooms/10000/allocations": {
+   "unit": "per event",
+   "samples": [
+    2.97849526419253e-05,
+    2.97849526419253e-05,
+    2.97849526419253e-05
+   ],
+   "median": 2.97849526419253e-05
+  },
+  "rooms/10000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    166.9192,
+    166.9192,
+    166.9192
+   ],
+   "median": 166.9192
+  },
+  "rooms/10000/compile": {
+   "unit": "ms",
+   "samples": [
+    1.533664,
+    1.411132,
+    1.442451
+   ],
+   "median": 1.442451
+  },
+  "rooms/10000/start": {
+   "unit": "ms",
+   "samples": [
+    1.0867069999999999,
+    1.107504,
+    1.1536879999999998
+   ],
+   "median": 1.107504
+  },
+  "rooms/10000/save": {
+   "unit": "us",
+   "samples": [
+    205.579,
+    208.882,
+    204.08599999999998
+   ],
+   "median": 205.579
+  },
+  "rooms/10000/restore": {
+   "unit": "us",
+   "samples": [
+    224.09099999999998,
+    226.06699999999998,
+    223.925
+   ],
+   "median": 224.09099999999998
+  },
+  "rooms/10000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    94.02,
+    94.02,
+    94.02
+   ],
+   "median": 94.02
+  },
+  "rooms/10000/peak": {
+   "unit": "MB",
+   "samples": [
+    6.8359375,
+    6.828125,
+    6.828125
+   ],
+   "median": 6.828125
+  },
+  "rooms/100000/time": {
+   "unit": "ns/event",
+   "samples": [
+    12807.42673,
+    13369.33496,
+    12735.48322
+   ],
+   "median": 12807.42673
+  },
+  "rooms/100000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    2498550.3079274693,
+    2393537.157662777,
+    2512664.768757789
+   ],
+   "median": 2498550.3079274693
+  },
+  "rooms/100000/allocations": {
+   "unit": "per event",
+   "samples": [
+    1e-05,
+    1e-05,
+    1e-05
+   ],
+   "median": 1e-05
+  },
+  "rooms/100000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    145.89224,
+    145.89224,
+    145.89224
+   ],
+   "median": 145.89224
+  },
+  "rooms/100000/compile": {
+   "unit": "ms",
+   "samples": [
+    14.136987,
+    13.24443,
+    13.080962999999999
+   ],
+   "median": 13.24443
+  },
+  "rooms/100000/start": {
+   "unit": "ms",
+   "samples": [
+    12.262001999999999,
+    10.774629000000001,
+    10.753044
+   ],
+   "median": 10.774629000000001
+  },
+  "rooms/100000/save": {
+   "unit": "us",
+   "samples": [
+    2486.12,
+    2538.529,
+    2568.459
+   ],
+   "median": 2538.529
+  },
+  "rooms/100000/restore": {
+   "unit": "us",
+   "samples": [
+    2762.984,
+    2790.724,
+    2848.785
+   ],
+   "median": 2790.724
+  },
+  "rooms/100000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    94.002,
+    94.002,
+    94.002
+   ],
+   "median": 94.002
+  },
+  "rooms/100000/peak": {
+   "unit": "MB",
+   "samples": [
+    33.5625,
+    33.58203125,
+    33.57421875
+   ],
+   "median": 33.57421875
+  },
+  "split/1000/time": {
+   "unit": "ns/event",
+   "samples": [
+    98.47742456054688,
+    98.03941040039062,
+    99.4753271484375
+   ],
+   "median": 98.47742456054688
+  },
+  "split/1000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    10154611.622536594,
+    10199979.741983594,
+    10052744.01870321
+   ],
+   "median": 10154611.622536594
+  },
+  "split/1000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "split/1000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    45.384,
+    45.384,
+    45.384
+   ],
+   "median": 45.384
+  },
+  "split/1000/compile": {
+   "unit": "ms",
+   "samples": [
+    0.035685,
+    0.039763,
+    0.052674
+   ],
+   "median": 0.039763
+  },
+  "split/1000/start": {
+   "unit": "ms",
+   "samples": [
+    0.07317699999999999,
+    0.039182,
+    0.046244
+   ],
+   "median": 0.046244
+  },
+  "split/1000/save": {
+   "unit": "us",
+   "samples": [
+    9.276,
+    9.272,
+    9.324
+   ],
+   "median": 9.276
+  },
+  "split/1000/restore": {
+   "unit": "us",
+   "samples": [
+    11.021,
+    11.062,
+    11.046000000000001
+   ],
+   "median": 11.046000000000001
+  },
+  "split/1000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    44.2,
+    44.2,
+    44.2
+   ],
+   "median": 44.2
+  },
+  "split/1000/peak": {
+   "unit": "MB",
+   "samples": [
+    3.84375,
+    3.88671875,
+    3.8828125
+   ],
+   "median": 3.8828125
+  },
+  "eager/1/time": {
+   "unit": "ns/event",
+   "samples": [
+    323.280198097229,
+    329.8159017562866,
+    326.48359966278076
+   ],
+   "median": 326.48359966278076
+  },
+  "eager/1/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    3093291.843688002,
+    3031994.499582793,
+    3062940.9900922514
+   ],
+   "median": 3062940.9900922514
+  },
+  "eager/1/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "eager/1/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    1192,
+    1192,
+    1192
+   ],
+   "median": 1192
+  },
+  "eager/1/compile": {
+   "unit": "ms",
+   "samples": [
+    0.039664,
+    0.035172,
+    0.038472
+   ],
+   "median": 0.038472
+  },
+  "eager/1/start": {
+   "unit": "ms",
+   "samples": [
+    0.0037730000000000003,
+    0.003846,
+    0.004155
+   ],
+   "median": 0.003846
+  },
+  "eager/1/save": {
+   "unit": "us",
+   "samples": [
+    0.215,
+    0.19999999999999998,
+    0.164
+   ],
+   "median": 0.19999999999999998
+  },
+  "eager/1/restore": {
+   "unit": "us",
+   "samples": [
+    0.165,
+    0.13199999999999998,
+    0.167
+   ],
+   "median": 0.165
+  },
+  "eager/1/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    288,
+    288,
+    288
+   ],
+   "median": 288
+  },
+  "eager/1/peak": {
+   "unit": "MB",
+   "samples": [
+    3.77734375,
+    3.78125,
+    3.79296875
+   ],
+   "median": 3.78125
+  },
+  "eager/100/time": {
+   "unit": "ns/event",
+   "samples": [
+    19236.758659343122,
+    19467.887792848334,
+    19148.740724134066
+   ],
+   "median": 19236.758659343122
+  },
+  "eager/100/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    74587.2394612368,
+    73701.7153504211,
+    74930.08262282639
+   ],
+   "median": 74587.2394612368
+  },
+  "eager/100/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "eager/100/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    95.12,
+    95.12,
+    95.12
+   ],
+   "median": 95.12
+  },
+  "eager/100/compile": {
+   "unit": "ms",
+   "samples": [
+    0.049134000000000004,
+    0.045146,
+    0.041941
+   ],
+   "median": 0.045146
+  },
+  "eager/100/start": {
+   "unit": "ms",
+   "samples": [
+    0.007859,
+    0.0071330000000000005,
+    0.011406000000000001
+   ],
+   "median": 0.007859
+  },
+  "eager/100/save": {
+   "unit": "us",
+   "samples": [
+    1.745,
+    1.7349999999999999,
+    1.734
+   ],
+   "median": 1.7349999999999999
+  },
+  "eager/100/restore": {
+   "unit": "us",
+   "samples": [
+    1.99,
+    1.996,
+    1.987
+   ],
+   "median": 1.99
+  },
+  "eager/100/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    82,
+    82,
+    82
+   ],
+   "median": 82
+  },
+  "eager/100/peak": {
+   "unit": "MB",
+   "samples": [
+    3.80078125,
+    3.80859375,
+    3.78125
+   ],
+   "median": 3.80078125
+  },
+  "eager/1000/time": {
+   "unit": "ns/event",
+   "samples": [
+    201843.04936530325,
+    193774.54795486602,
+    193402.15091678422
+   ],
+   "median": 193774.54795486602
+  },
+  "eager/1000/speed": {
+   "unit": "entity-seconds/s",
+   "samples": [
+    6987.791950122371,
+    7278.753842695262,
+    7292.769128249725
+   ],
+   "median": 7278.753842695262
+  },
+  "eager/1000/allocations": {
+   "unit": "per event",
+   "samples": [
+    0,
+    0,
+    0
+   ],
+   "median": 0
+  },
+  "eager/1000/memory": {
+   "unit": "bytes/entity",
+   "samples": [
+    81.384,
+    81.384,
+    81.384
+   ],
+   "median": 81.384
+  },
+  "eager/1000/compile": {
+   "unit": "ms",
+   "samples": [
+    0.09460400000000001,
+    0.209526,
+    0.101852
+   ],
+   "median": 0.101852
+  },
+  "eager/1000/start": {
+   "unit": "ms",
+   "samples": [
+    0.059826,
+    0.081526,
+    0.061411
+   ],
+   "median": 0.061411
+  },
+  "eager/1000/save": {
+   "unit": "us",
+   "samples": [
+    16.871000000000002,
+    16.855,
+    16.87
+   ],
+   "median": 16.87
+  },
+  "eager/1000/restore": {
+   "unit": "us",
+   "samples": [
+    19.289,
+    19.270999999999997,
+    19.252000000000002
+   ],
+   "median": 19.270999999999997
+  },
+  "eager/1000/image": {
+   "unit": "bytes/entity",
+   "samples": [
+    80.2,
+    80.2,
+    80.2
+   ],
+   "median": 80.2
+  },
+  "eager/1000/peak": {
+   "unit": "MB",
+   "samples": [
+    3.984375,
+    3.984375,
+    3.984375
+   ],
+   "median": 3.984375
+  },
+  "timers/latency/p50": {
+   "unit": "ns",
+   "samples": [
+    136,
+    132,
+    168
+   ],
+   "median": 136
+  },
+  "timers/latency/p95": {
+   "unit": "ns",
+   "samples": [
+    192,
+    164,
+    235
+   ],
+   "median": 192
+  },
+  "timers/latency/p99": {
+   "unit": "ns",
+   "samples": [
+    271,
+    217,
+    448
+   ],
+   "median": 271
+  },
+  "timers/latency/p99.9": {
+   "unit": "ns",
+   "samples": [
+    492,
+    398,
+    739
+   ],
+   "median": 492
+  },
+  "timers/latency/clock": {
+   "unit": "ns",
+   "samples": [
+    20,
+    20,
+    20
+   ],
+   "median": 20
+  },
+  "rooms/latency/p50": {
+   "unit": "ns",
+   "samples": [
+    374,
+    571,
+    375
+   ],
+   "median": 375
+  },
+  "rooms/latency/p95": {
+   "unit": "ns",
+   "samples": [
+    1603,
+    2597,
+    1606
+   ],
+   "median": 1606
+  },
+  "rooms/latency/p99": {
+   "unit": "ns",
+   "samples": [
+    2303,
+    3805,
+    2312
+   ],
+   "median": 2312
+  },
+  "rooms/latency/p99.9": {
+   "unit": "ns",
+   "samples": [
+    3465,
+    16694,
+    3479
+   ],
+   "median": 3479
+  },
+  "rooms/latency/clock": {
+   "unit": "ns",
+   "samples": [
+    20,
+    20,
+    20
+   ],
+   "median": 20
+  },
+  "greenhouse.arc/auto/time": {
+   "unit": "ms",
+   "samples": [
+    65.102328,
+    66.947204,
+    65.241898
+   ],
+   "median": 65.241898
+  },
+  "greenhouse.arc/auto/evals": {
+   "unit": "evaluations",
+   "samples": [
+    159952,
+    159952,
+    159952
+   ],
+   "median": 159952
+  },
+  "iot.arc/auto/time": {
+   "unit": "ms",
+   "samples": [
+    12.041621000000001,
+    12.520397,
+    11.735496
+   ],
+   "median": 12.041621000000001
+  },
+  "iot.arc/auto/evals": {
+   "unit": "evaluations",
+   "samples": [
+    42840,
+    42840,
+    42840
+   ],
+   "median": 42840
+  },
+  "motor.arc/auto/time": {
+   "unit": "ms",
+   "samples": [
+    25.683600000000002,
+    18.185734,
+    18.111276
+   ],
+   "median": 18.185734
+  },
+  "motor.arc/auto/evals": {
+   "unit": "evaluations",
+   "samples": [
+    180690,
+    180690,
+    180690
+   ],
+   "median": 180690
+  },
+  "pcba.arc/auto/time": {
+   "unit": "ms",
+   "samples": [
+    6.614985,
+    5.859450000000001,
+    5.966413999999999
+   ],
+   "median": 5.966413999999999
+  },
+  "pcba.arc/auto/evals": {
+   "unit": "evaluations",
+   "samples": [
+    21104,
+    21104,
+    21104
+   ],
+   "median": 21104
+  },
+  "rack.arc/auto/time": {
+   "unit": "ms",
+   "samples": [
+    178.339256,
+    178.228884,
+    178.79081599999998
+   ],
+   "median": 178.339256
+  },
+  "rack.arc/auto/evals": {
+   "unit": "evaluations",
+   "samples": [
+    101093,
+    101093,
+    101093
+   ],
+   "median": 101093
+  },
+  "pcba.arc/rk45/time": {
+   "unit": "ms",
+   "samples": [
+    15842.929926
+   ],
+   "median": 15842.929926
+  },
+  "pcba.arc/rk45/evals": {
+   "unit": "evaluations",
+   "samples": [
+    163002722
+   ],
+   "median": 163002722
+  },
+  "sweep/32 greenhouse runs/1 jobs": {
+   "unit": "s",
+   "samples": [
+    1.8446087199999965,
+    2.0522496199996567,
+    2.0351097910001954
+   ],
+   "median": 2.0351097910001954
+  },
+  "sweep/32 greenhouse runs/2 jobs": {
+   "unit": "s",
+   "samples": [
+    1.1882913210001789,
+    1.4247662560001118,
+    1.1436191780003355
+   ],
+   "median": 1.1882913210001789
+  },
+  "sweep/32 greenhouse runs/4 jobs": {
+   "unit": "s",
+   "samples": [
+    0.7090041789997485,
+    0.7278222940003616,
+    0.6415306069998223
+   ],
+   "median": 0.7090041789997485
+  }
+ }
+}

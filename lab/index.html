@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'; base-uri 'none'">
+<title>Arc Lab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 13A10 10 0 0 1 14 13' fill='none' stroke='%23257de0' stroke-width='2.5'/%3E%3C/svg%3E">
+<style>/*STYLE*/</style>
+</head>
+<body data-pane="main" data-main="system">
+<header>
+    <input id="title" type="text" aria-label="Project name" spellcheck="false">
+    <div class="transport" role="group" aria-label="Run control">
+        <button id="play" class="primary" title="Ctrl+Enter" disabled>Run</button>
+        <button id="step" title="Run one event (Ctrl+.)" disabled>Step</button>
+        <button id="restart" title="Back to the start (Ctrl+Backspace)" disabled>Rewind</button>
+        <label>Pace
+            <select id="pace">
+                <option value="0">fastest</option>
+                <option value="10">10 s a run</option>
+                <option value="60">60 s a run</option>
+                <option value="-1">real time</option>
+            </select>
+        </label>
+        <label>Seed <input id="seed" type="text" inputmode="numeric"></label>
+    </div>
+    <div class="actions">
+        <button id="commands" title="Ctrl+K">Commands</button>
+        <button id="export">Export</button>
+        <button id="theme" title="Switch light or dark">Theme</button>
+    </div>
+</header>
+<div class="time">
+    <span id="state" role="status">Starting</span>
+    <output id="clock">0 s</output><span id="span"></span>
+    <div class="line"><div id="marks" aria-hidden="true"></div><input id="timeline" type="range" min="0" max="10000" value="0" aria-label="Time; move to rewind or run ahead"></div>
+    <code id="digest"></code>
+</div>
+<aside id="side" aria-label="Explorer">
+    <div role="tablist" aria-label="Explorer">
+        <button role="tab" id="side-projects" aria-controls="panel-projects">Projects</button>
+        <button role="tab" id="side-library" aria-controls="panel-library">Parts</button>
+        <button role="tab" id="side-signals" aria-controls="panel-signals">Signals</button>
+    </div>
+    <div id="panel-projects" role="tabpanel" aria-labelledby="side-projects" class="scroll"><div id="projects"></div><input id="file" type="file" accept=".arc,.arcrun,.txt" hidden></div>
+    <div id="panel-library" role="tabpanel" aria-labelledby="side-library" class="scroll" hidden><div id="library"></div></div>
+    <div id="panel-signals" role="tabpanel" aria-labelledby="side-signals" class="scroll" hidden><input id="signal-search" type="search" placeholder="Search signals" aria-label="Search signals"><div id="signals"></div></div>
+</aside>
+<div class="split x" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Explorer width" data-name="side" data-axis="x" data-sign="1" data-min="170" data-max="420"></div>
+<main>
+    <div role="tablist" aria-label="Scenario">
+        <button role="tab" id="tab-system" aria-controls="system">System</button>
+        <button role="tab" id="tab-code" aria-controls="code-pane">Code</button>
+        <div id="fault" role="alert" hidden></div>
+    </div>
+    <section id="system" role="tabpanel" aria-labelledby="tab-system">
+        <svg id="diagram" aria-label="System diagram"></svg>
+        <div class="zoom" role="group" aria-label="Zoom"><button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-fit" title="Fit to view"><span id="zoom-level">100 %</span></button><button id="zoom-in" aria-label="Zoom in">+</button></div>
+    </section>
+    <section id="code-pane" role="tabpanel" aria-labelledby="tab-code">
+        <div id="editor"><div id="gutter" aria-hidden="true"></div><div class="text"><pre id="paint" aria-hidden="true"></pre><textarea id="code" aria-label="Scenario code" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea></div></div>
+    </section>
+</main>
+<div class="split y" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Lower panel height" data-name="bottom" data-axis="y" data-sign="-1" data-min="140" data-max="900"></div>
+<section id="bottom" aria-label="Results over time">
+    <div role="tablist" aria-label="Results">
+        <button role="tab" id="tab-scope" aria-controls="panel-scope">Scope</button>
+        <button role="tab" id="tab-table" aria-controls="panel-table">Table</button>
+        <button role="tab" id="tab-events" aria-controls="panel-events">Events</button>
+        <button role="tab" id="tab-network" aria-controls="panel-network">Network</button>
+        <button role="tab" id="tab-runs" aria-controls="panel-runs">Runs</button>
+        <button role="tab" id="tab-sweep" aria-controls="panel-sweep">Sweep</button>
+        <button role="tab" id="tab-profile" aria-controls="panel-profile">Profile</button>
+    </div>
+    <div id="panel-scope" role="tabpanel" aria-labelledby="tab-scope">
+        <div class="bar-row"><div id="legend" class="legend"></div><span id="cursor-info"></span><button id="scope-reset">Reset view</button></div>
+        <div class="canvas"><canvas id="scope" tabindex="0" role="img" aria-label="Signals over time. Arrow keys move the readout, plus and minus zoom, A and B set cursors, Enter rewinds there."></canvas><div id="readout" hidden></div><p id="scope-empty" class="hint" hidden>Choose signals in the Signals list.</p></div>
+    </div>
+    <div id="panel-table" role="tabpanel" aria-labelledby="tab-table" hidden><div class="table" role="table" aria-label="Recorded values"><div id="table-head" class="tr head" role="row"></div><div id="table-rows" class="scroll"></div></div></div>
+    <div id="panel-events" role="tabpanel" aria-labelledby="tab-events" hidden>
+        <div class="bar-row">
+            <select id="event-kind" aria-label="Kind"><option value="all">all kinds</option><option value="log">log and changes</option><option value="fault">faults</option><option value="loss">lost messages</option><option value="trace">handlers and arrivals</option></select>
+            <input id="event-search" type="search" placeholder="Search events" aria-label="Search events">
+            <label><input id="trace-all" type="checkbox"> Trace every handler</label>
+            <span id="event-count"></span>
+        </div>
+        <div class="events"><div id="event-list" class="scroll" data-follow="1"></div><div id="causes" class="scroll" hidden></div></div>
+    </div>
+    <div id="panel-network" role="tabpanel" aria-labelledby="tab-network" class="scroll" hidden><div id="network"></div></div>
+    <div id="panel-runs" role="tabpanel" aria-labelledby="tab-runs" class="scroll" hidden><div id="runs"></div></div>
+    <div id="panel-sweep" role="tabpanel" aria-labelledby="tab-sweep" hidden>
+        <div class="bar-row">
+            <label>Vary <select id="sweep-param"></select></label>
+            <label>from <input id="sweep-low" type="number" step="any"></label>
+            <label>to <input id="sweep-high" type="number" step="any"> <span id="sweep-unit"></span></label>
+            <label>points <input id="sweep-points" type="number" min="2" max="200" value="9"></label>
+            <label>seeds <input id="sweep-seeds" type="number" min="1" max="200" value="5"></label>
+            <label>show <select id="sweep-measure"></select></label>
+            <button id="sweep-go" class="primary">Run sweep</button><span id="sweep-state" role="status"></span>
+        </div>
+        <div id="sweep-chart" class="scroll"></div>
+    </div>
+    <div id="panel-profile" role="tabpanel" aria-labelledby="tab-profile" class="scroll" hidden><div id="profile"></div></div>
+</section>
+<div class="split x right" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Inspector width" data-name="right" data-axis="x" data-sign="-1" data-min="210" data-max="480"></div>
+<aside id="right" aria-label="Inspector" class="scroll">
+    <section><h2>Results</h2><div id="results"></div></section>
+    <div id="inspector"></div>
+</aside>
+<nav id="pane-nav" aria-label="Panes"><button data-pane="side">Explore</button><button data-pane="main">Model</button><button data-pane="bottom">Data</button><button data-pane="right">Inspect</button></nav>
+<dialog id="palette" aria-label="Commands"><input id="palette-text" type="text" placeholder="Type a command, part or signal" aria-label="Command" role="combobox" aria-expanded="true" aria-controls="palette-list" autocomplete="off"><ul id="palette-list" role="listbox"></ul></dialog>
+<div id="toast" role="status" hidden></div>
+<script>/*SCRIPT*/</script>
+</body>
+</html>

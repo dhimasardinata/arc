@@ -656,6 +656,8 @@ void test_damage(const std::string& root)
     }
     std::printf("  3000 damaged snapshots: %u refused, %u accepted and run within limits\n", refused, accepted);
     check(refused >= 1400U, "the digest catches accidental damage");
+    check(accepted > 100U, "forged digests reach the range checks");
+    check(s.w->restore(image.ptr, image.len), "the undamaged snapshot is accepted");
     check(!s.w->restore(image.ptr, image.len / 2U) && !s.w->restore(image.ptr, 3U), "truncated snapshots are refused");
 }
 
@@ -678,6 +680,29 @@ void test_override()
     check(!compiles("zone.goal", "28"), "missing unit");
     check(!compiles("zone.open", "1 s"), "unit on a plain number");
     check(!compiles("twice", "3"), "formulas cannot be set");
+}
+
+// A crossing blames the handler that set it in motion, not the solver.
+void test_cause()
+{
+    Sim s("run 20 s\nvar heat = 0\nstate x = 0 rate heat / 1 s\nat 2 s { heat = 1 }\nevery 3 s { seen = x\nlog \"tick\" }\nvar seen = 0\nwhen x > 5 { log \"hot\" }\n");
+    s.w->chatty = true;
+    s.run(20.0);
+    const auto find = [&](const char* what, const u32 from) {
+        u32 at = from;
+        while (at < s.w->notes.len && !(s.w->notes[at].mark == Mark::note && s.p.node(s.w->notes[at].ref).text == Str{what, static_cast<u32>(std::strlen(what))})) {
+            ++at;
+        }
+        return at;
+    };
+    const u32 hot = find("hot", 0U);
+    check(hot < s.w->notes.len, "the crossing was noted");
+    u32 blamed = none;
+    for (u32 i = 0U; i < hot; ++i) {
+        blamed = s.w->notes[i].mark == Mark::fire && s.w->notes[i].id == s.w->notes[hot].cause ? i : blamed;
+    }
+    check(blamed != none && s.w->notes[blamed].time == nanos(2.0), "the crossing blames the heater");
+    check(s.w->notes[find("tick", 0U)].cause == 0U, "a clock has no cause");
 }
 
 void test_report()
@@ -719,6 +744,7 @@ int main(int argc, char** argv)
         {"errors", test_errors},
         {"damage", [&] { test_damage(root); }},
         {"override", test_override},
+        {"cause", test_cause},
         {"report", test_report},
     };
     for (const auto& [name, body] : groups) {

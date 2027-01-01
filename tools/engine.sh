@@ -12,7 +12,7 @@ CXX="${CXX:-g++}"
 JOBS="${ARC_JOBS:-$(nproc 2>/dev/null || echo 2)}"
 FLAGS=(-std=gnu++23 -ffp-contract=off -Wall -Wextra -Werror -Iengine/include)
 STUBS=(-Itests/host/stubs -Icomponents/arc/include)
-GROUPS_ALL=(math random units analytic convergence links order queue sparse golden errors damage override report)
+GROUPS_ALL=(math random units analytic convergence links order queue sparse golden errors damage override cause report)
 SCENARIOS=(scenarios/*.arc)
 
 usage() {
@@ -26,8 +26,9 @@ usage: tools/engine.sh <command>
   cross      golden digests on g++, clang with AVX2, and WebAssembly
   verify     every scenario through every execution mode
   lab        build/engine/arc-lab.html, one self-contained file
+  browser    drive the built lab in Chromium (needs node and playwright)
   bench      measure; --save NAME stores a baseline, --gate compares to one
-  all        everything above except bench
+  all        everything above except browser and bench
 TEXT
 }
 
@@ -162,6 +163,7 @@ case "$command" in
     cross) cross ;;
     verify) verify ;;
     lab) wasm && python3 tools/engine-lab.py "$OUT/arc.wasm" "$OUT/arc-lab.html" ;;
+    browser) node lab/test.cjs "$@" ;;
     bench) build && python3 tools/engine-bench.py "$@" ;;
     all) run_tests && sanitize && cross && verify && python3 tools/engine-lab.py "$OUT/arc.wasm" "$OUT/arc-lab.html" ;;
     *) usage; [[ -z "$command" || "$command" == help ]] || exit 2 ;;
