@@ -30,16 +30,8 @@ No ESP-IDF, no hardware, no network.
 
 See the roadmap in `docs/engine/limits.md`; it is ordered.
 
-## Turn on CI
+## CI
 
-This repository only runs workflows its maintainer has approved in
-`tools/workflow-policy-check.py`. The engine's workflow is therefore a proposal.
-To approve it:
-
-```sh
-git mv engine/ci/engine.yml .github/workflows/engine.yml
-git apply engine/ci/enable.patch
-./tools/check-repo.sh
-```
-
-Each of its steps was run locally. The workflow itself has never run on GitHub.
+`.github/workflows/engine.yml` runs the checks on pull requests and on pushes to
+`main` that touch the engine. Its steps passed locally; update this line and
+`progress.json` after its first run on GitHub.

@@ -101,5 +101,5 @@ the engine scales further on four physical cores has not been measured.
 `--gate` fails when a median is worse than the stored one by more than
 half (`--slack 1.5`), or when a count such as evaluations or bytes grows. Times from
 another CPU are not compared. The
-proposed CI workflow has no timing gate, because shared runners vary more than
+CI workflow has no timing gate, because shared runners vary more than
 that.

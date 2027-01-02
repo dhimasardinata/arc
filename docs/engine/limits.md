@@ -43,7 +43,7 @@ In order of value for effort.
 1. Measure sweep scaling on a machine with physical cores.
 2. An implicit solver for stiff coupled islands, with convergence tests.
 3. Modbus RTU over an RS-485 model, reusing the firmware codec.
-4. Run the digests on ARM and the page in Firefox and WebKit, once CI is on.
+4. Run the digests on ARM and the page in Firefox and WebKit in CI.
 5. A model-checked specification of event ordering and link behaviour.
 6. Collisions and carrier sense for shared radio channels.
 7. A radix queue, once a scenario needs 100,000 independent timers.

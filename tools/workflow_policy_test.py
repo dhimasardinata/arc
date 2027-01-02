@@ -68,6 +68,23 @@ jobs:
     )
     write_workflow(
         root,
+        "engine.yml",
+        """name: engine
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+""",
+    )
+    write_workflow(
+        root,
         "pages.yml",
         """name: pages
 on:
@@ -98,7 +115,7 @@ class WorkflowPolicyTest(unittest.TestCase):
         evidence = workflow_policy_check.collect(ROOT)
 
         self.assertTrue(evidence["ok"], evidence["problems"])
-        self.assertEqual(evidence["workflow_count"], 3)
+        self.assertEqual(evidence["workflow_count"], 4)
         self.assertEqual(
             [workflow["path"] for workflow in evidence["workflows"]],
             list(workflow_policy_check.EXPECTED_WORKFLOWS),

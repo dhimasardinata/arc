@@ -8,9 +8,8 @@ tools/engine.sh verify      # determinism and solver checks of each scenario (20
 tools/engine.sh lab && tools/engine.sh browser   # the page, in Chromium (30 s)
 ```
 
-Times are from four cores at 2.3 GHz. A CI workflow for all
-of them is ready in `engine/ci/engine.yml` but not active: it needs the
-maintainer's approval, see `engine/CONTINUE.md`.
+Times are from four cores at 2.3 GHz. `.github/workflows/engine.yml`
+runs all of them on pull requests and on pushes to `main` that touch the engine.
 
 ## What is checked
 

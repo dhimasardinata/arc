@@ -1,5 +1,3 @@
-# Proposed workflow, not active. Workflows here need the maintainer's entry in
-# tools/workflow-policy-check.py; see "Turn on CI" in engine/CONTINUE.md.
 name: engine
 
 on:
