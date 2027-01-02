@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_WORKFLOWS = (
     ".github/workflows/build.yml",
     ".github/workflows/codeql.yml",
+    ".github/workflows/engine.yml",
     ".github/workflows/pages.yml",
 )
 TOP_LEVEL_PERMISSIONS = {
@@ -22,6 +23,7 @@ TOP_LEVEL_PERMISSIONS = {
         "contents": "read",
         "security-events": "write",
     },
+    ".github/workflows/engine.yml": {"contents": "read"},
     ".github/workflows/pages.yml": {"contents": "read"},
 }
 JOB_PERMISSIONS = {

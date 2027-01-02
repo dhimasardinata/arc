@@ -42,6 +42,21 @@ export default defineConfig({
         ]
       },
       {
+        text: "Arc Engine",
+        items: [
+          { text: "Overview", link: "/engine/" },
+          { text: "Language", link: "/engine/language" },
+          { text: "Semantics", link: "/engine/semantics" },
+          { text: "Interfaces", link: "/engine/interfaces" },
+          { text: "Architecture", link: "/engine/architecture" },
+          { text: "Verification", link: "/engine/verification" },
+          { text: "Benchmarks", link: "/engine/benchmarks" },
+          { text: "Security", link: "/engine/security" },
+          { text: "Limits and Roadmap", link: "/engine/limits" },
+          { text: "Decisions", link: "/engine/decisions" }
+        ]
+      },
+      {
         text: "Evidence",
         items: [
           { text: "Benchmarking", link: "/benchmarking" },

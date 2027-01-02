@@ -1,0 +1,30 @@
+{
+  "format": "arc-progress-1",
+  "branch": "claude/zen-ritchie-1ro6z9",
+  "updated": "2027-01-02",
+  "levels": {
+    "verified": "covered by an automated check that passed",
+    "partial": "works, with a stated gap",
+    "planned": "not started",
+    "proposed": "ready, needs the maintainer"
+  },
+  "phases": [
+    {"id": 0, "name": "audit, baselines, capability matrix", "state": "verified", "evidence": ["docs/engine/limits.md", "./tools/host-tests.sh", "./tools/check-repo.sh"]},
+    {"id": 1, "name": "deterministic kernel", "state": "verified", "evidence": ["tools/engine.sh test", "tools/engine.sh verify"]},
+    {"id": 2, "name": "scenario language with units", "state": "verified", "evidence": ["tools/engine.sh test", "tools/engine-docs.py"]},
+    {"id": 3, "name": "physics solvers", "state": "partial", "gap": "no implicit solver for stiff coupled systems", "evidence": ["engine_test convergence, analytic"]},
+    {"id": 4, "name": "virtual hardware", "state": "partial", "gap": "no RS-485, Modbus, storage or power rails", "evidence": ["engine/tests/lab_test.cpp", "engine/examples/motor_board.cpp"]},
+    {"id": 5, "name": "network links", "state": "partial", "gap": "no shared medium or routing", "evidence": ["engine_test links"]},
+    {"id": 6, "name": "browser lab", "state": "partial", "gap": "tested in Chromium only", "evidence": ["tools/engine.sh browser"]},
+    {"id": 7, "name": "command line, C++, Python, C", "state": "verified", "evidence": ["tools/engine.sh test"]},
+    {"id": 8, "name": "benchmarks and gate", "state": "partial", "gap": "one world and sweeps reach about 4x on 4 virtual cores, also when elements exchange messages with enough delay; more cores not measured; worlds coupled through shared values or one radio channel use one core", "evidence": ["engine/bench/baselines/reference.json", "engine/bench/baselines/lanes-before-after.json", "engine/bench/baselines/messages-before-after.json", "engine_test lanes, mail, apart"]},
+    {"id": 9, "name": "security model and fuzzing", "state": "partial", "gap": "no long campaign, no external audit", "evidence": ["tools/engine.sh sanitize", "docs/engine/security.md"]},
+    {"id": 10, "name": "continuous integration", "state": "verified", "evidence": [".github/workflows/engine.yml", "tools/workflow-policy-check.py"]},
+    {"id": 11, "name": "hosted execution", "state": "planned", "gap": "not needed locally; nothing deployed"},
+    {"id": 12, "name": "formal proof of ordering", "state": "planned"}
+  ],
+  "examples": ["greenhouse", "pcba", "iot", "motor", "rack"],
+  "unavailable_here": ["ESP32 hardware", "TLA+ model checker", "ARM machine", "Firefox and WebKit"],
+  "resume": ["tools/engine.sh all", "tools/engine.sh browser", "tools/engine.sh bench --quick --gate reference"],
+  "next": "docs/engine/limits.md, section Roadmap"
+}
