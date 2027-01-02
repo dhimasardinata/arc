@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "arc/engine/describe.hpp"
+#include "crew.hpp"
 
 using namespace arc::engine;
 
@@ -425,6 +426,9 @@ int run(const Args& a, const std::string& source, const std::string* want = null
     }
     World w{*p, seed, limits};
     w.recording = !a.csv.empty();
+    Pool pool(w.side_count == 0U ? 1U : a.jobs != 0U ? a.jobs
+                                                     : std::max(1U, std::thread::hardware_concurrency()));
+    w.crew = pool.crew();
     w.noting = a.notes;
     if (!book(w, a.pokes, why)) {
         std::cerr << why;
@@ -607,6 +611,16 @@ int verify(const Args& a, const std::string& source)
         report("snapshot restored into a fresh world", good ? second.hash() : 0U);
     }
     report("reference queue (linear search)", whole({.scan = true}, false).first);
+    report("every element in one lane", whole({.lanes = 1U}, false).first);
+    {
+        World w{*p, seed, {}, {.lanes = lane_most}};
+        Pool pool(4U);
+        w.crew = pool.crew();
+        w.noting = false;
+        static_cast<void>(book(w, a.pokes, why));
+        static_cast<void>(drive(w, until, nullptr));
+        report(w.side_count == 0U ? "as many lanes as possible (it takes one)" : "as many lanes as possible, on four threads", w.hash());
+    }
     report("one queue entry per element instead of cohorts", whole({.split = true}, false).first);
     const auto compare = [&](const char* what, const Oracle& oracle) {
         const auto other = whole(oracle, false).second;

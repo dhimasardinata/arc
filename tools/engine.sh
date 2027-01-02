@@ -12,7 +12,7 @@ CXX="${CXX:-g++}"
 JOBS="${ARC_JOBS:-$(nproc 2>/dev/null || echo 2)}"
 FLAGS=(-std=gnu++23 -ffp-contract=off -Wall -Wextra -Werror -Iengine/include)
 STUBS=(-Itests/host/stubs -Icomponents/arc/include)
-GROUPS_ALL=(math random units analytic convergence links order queue sparse golden errors damage override cause regress report)
+GROUPS_ALL=(math random units analytic convergence links order queue sparse apart golden errors damage override cause regress report)
 SCENARIOS=(scenarios/*.arc)
 
 usage() {
@@ -21,7 +21,7 @@ usage: tools/engine.sh <command>
 
   build      build/engine/arc-sim and the shared library
   test       unit, analytic, equivalence, golden and example checks
-  sanitize   the same engine tests under ASan, UBSan and bounds checks
+  sanitize   the same engine tests under ASan, UBSan, bounds checks and TSan
   wasm       build/engine/arc.wasm (needs clang and wasm-ld)
   cross      golden digests on g++, clang with AVX2, and WebAssembly
   verify     every scenario through every execution mode
@@ -69,7 +69,7 @@ build() {
     mkdir -p "$OUT"
     parallel <<TEXT
 $CXX ${FLAGS[*]} -O2 engine/src/cli.cpp engine/src/host_rt.cpp -pthread -o $OUT/arc-sim
-$CXX ${FLAGS[*]} -O2 -fPIC -shared -fvisibility=hidden engine/src/abi.cpp engine/src/host_rt.cpp -o $OUT/libarc.so
+$CXX ${FLAGS[*]} -O2 -fPIC -shared -fvisibility=hidden engine/src/abi.cpp engine/src/host_rt.cpp -pthread -o $OUT/libarc.so
 TEXT
 }
 
@@ -79,6 +79,7 @@ shards() {
     local group
     for ((i = 0; i < count; ++i)); do
         echo "$binary . equivalence $i $count"
+        echo "$binary . lanes $i $count"
     done
     for group in "${GROUPS_ALL[@]}"; do
         echo "$binary . $group"
@@ -88,7 +89,7 @@ shards() {
 run_tests() {
     build
     parallel <<TEXT
-$CXX ${FLAGS[*]} -O2 engine/tests/engine_test.cpp engine/src/host_rt.cpp -o $OUT/engine_test
+$CXX ${FLAGS[*]} -O2 engine/tests/engine_test.cpp engine/src/host_rt.cpp -pthread -o $OUT/engine_test
 $CXX ${FLAGS[*]} -O1 engine/tests/lab_test.cpp engine/src/host_rt.cpp -o $OUT/lab_test
 $CXX ${FLAGS[*]} -O1 engine/examples/room.cpp engine/src/host_rt.cpp -o $OUT/room
 $CXX ${FLAGS[*]} ${STUBS[*]} -O1 engine/examples/motor_board.cpp engine/src/host_rt.cpp -o $OUT/motor_board
@@ -110,12 +111,17 @@ sanitize() {
     mkdir -p "$OUT"
     local san=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DARC_ENGINE_CHECKED)
     parallel <<TEXT
-$CXX ${FLAGS[*]} ${san[*]} engine/tests/engine_test.cpp engine/src/host_rt.cpp -o $OUT/engine_test_san
+$CXX ${FLAGS[*]} ${san[*]} engine/tests/engine_test.cpp engine/src/host_rt.cpp -pthread -o $OUT/engine_test_san
 $CXX ${FLAGS[*]} ${san[*]} engine/tests/lab_test.cpp engine/src/host_rt.cpp -o $OUT/lab_test_san
+$CXX ${FLAGS[*]} -O1 -g -fsanitize=thread -DARC_ENGINE_CHECKED engine/tests/engine_test.cpp engine/src/host_rt.cpp -pthread -o $OUT/engine_test_race
 TEXT
     {
         shards "$OUT/engine_test_san" 12
         echo "$OUT/lab_test_san"
+        echo "$OUT/engine_test_race . apart"
+        for ((i = 0; i < 6; ++i)); do
+            echo "$OUT/engine_test_race . lanes $i 24"
+        done
     } | parallel
     echo "arc engine sanitizers: OK"
 }

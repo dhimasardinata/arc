@@ -4,25 +4,24 @@
 // arc_size, which stay valid until the next call on the same session.
 
 #include "arc/engine/describe.hpp"
+#if !defined(__wasm__)
+#include "crew.hpp"
+#endif
 
 using namespace arc::engine;
 
 #define ARC_API extern "C" __attribute__((visibility("default")))
 
 struct Session {
+#if !defined(__wasm__)
+    Pool* pool{};
+#endif
     Program program{};
     World* world{};
     Text text{};
     Vec<u8> image{};
     Vec<double> row{};
 };
-
-// Placement construction without <new>.
-struct Here {};
-inline void* operator new(size_t, void* where, Here) noexcept
-{
-    return where;
-}
 
 namespace {
 
@@ -124,6 +123,9 @@ ARC_API void arc_close(Session* s)
         s->world->~World();
         give(s->world);
     }
+#if !defined(__wasm__)
+    delete s->pool;
+#endif
     s->~Session();
     give(s);
 }
@@ -167,12 +169,30 @@ ARC_API void arc_report(Session* s)
     describe_report(s->program, *s->world, s->text);
 }
 
+// How many threads a run may use; 0 means every core. Results never depend on
+// it. Worlds whose elements all affect each other use one whatever this says.
+ARC_API void arc_threads([[maybe_unused]] Session* s, [[maybe_unused]] const u32 count)
+{
+#if !defined(__wasm__)
+    s->world->crew = {};
+    delete s->pool;
+    s->pool = nullptr;
+    const u32 width = count == 0U ? std::thread::hardware_concurrency() : count > 1024U ? 1024U
+                                                                                        : count;
+    if (width > 1U && s->world->side_count != 0U) {
+        s->pool = new Pool(width);
+        s->world->crew = s->pool->crew();
+    }
+#endif
+}
+
+// Returns about every `budget` events; zero means no budget.
 // Returns a Status: 0 ok, 1 drain rows, 2 budget used, 3 stopped, 4 failed.
 ARC_API u32 arc_run(Session* s, const double until, const double budget)
 {
     const double top = !(until >= 0.0) ? 0.0 : until > 9e9 ? 9e9
                                                            : until;
-    return static_cast<u32>(s->world->run(nanos(top), budget > 0.0 ? count(budget) : ~u64{0U}));
+    return static_cast<u32>(budget > 0.0 ? s->world->stroll(nanos(top), count(budget)) : s->world->run(nanos(top)));
 }
 
 ARC_API double arc_now(const Session* s)

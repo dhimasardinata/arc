@@ -10,7 +10,9 @@
 - **Events inside a look-ahead** shorter than `step` can be missed by `when`.
 - **Packets on a shared medium.** Each link is its own channel: no collisions, no
   routing. The IoT scenario builds forwarding from handlers.
-- **Parallel execution of one world.** Sweeps are parallel; a world is serial.
+- **Parallel execution of a coupled world.** Array elements that do not affect each
+  other run in parallel. A handler that writes a shared variable, or a `when` at the
+  top level over the whole array, ties them together, and the world runs on one core.
 - **Two-way canvas for handlers.** They show as a mark; edit them as text.
 - **Wires can pass behind boxes** on the canvas. Move a box to see them.
 - **Browsers other than Chromium, and ARM,** have not been tested.
@@ -29,6 +31,7 @@ State of the repository. "Verified" means by an automated test that ran.
 | Existing TLA+ models | checked for structure only; no model checker here |
 | Virtual time, ordering, snapshots, replay | verified |
 | Continuous, discrete and hybrid models with units | verified |
+| Independent elements of one world on several cores | verified; see [Benchmarks](./benchmarks) |
 | Sweeps, Monte Carlo runs | verified; 3 times faster on 4 virtual cores |
 | Fault injection, causes of events | verified |
 | Links with loss, delay, queue, retry | verified |
@@ -47,7 +50,7 @@ In order of value for effort.
 4. Run the digests on ARM and the page in Firefox and WebKit in CI.
 5. A model-checked specification of event ordering and link behaviour.
 6. Collisions and carrier sense for shared radio channels.
-7. A radix queue, once a scenario needs 100,000 independent timers.
+7. Lanes for worlds whose parts only exchange messages: link delay as look-ahead.
 8. Calibration: one scenario fitted to measurements of a real device.
 
 ## Migration

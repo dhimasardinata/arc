@@ -68,6 +68,18 @@ template <typename T>
     return a < b ? b : a;
 }
 
+// Constructs in place without the standard header.
+struct Here {};
+
+}  // namespace arc::engine
+
+inline void* operator new(decltype(sizeof(0)), void* where, arc::engine::Here) noexcept
+{
+    return where;
+}
+
+namespace arc::engine {
+
 // A growable array of trivially copyable values. Every piece of mutable engine
 // state lives in one of these, so a snapshot is a sequence of memory copies.
 template <typename T>

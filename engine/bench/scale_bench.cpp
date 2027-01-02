@@ -4,6 +4,7 @@
 // Each case is one process, so peak memory and cache state are its own.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -13,13 +14,14 @@
 #include <string>
 #include <vector>
 
+#include "../src/crew.hpp"
 #include "arc/engine/describe.hpp"
 
 using namespace arc::engine;
 
 namespace {
 
-u64 blocks = 0U;
+std::atomic<u64> blocks = 0U;
 
 using Clock = std::chrono::steady_clock;
 
@@ -90,10 +92,19 @@ std::string tanks(const u32 n)
     return "run 1000 s\nsolver rk45 tol 1e-6 step 10 s\npart Tank { param wait = 1 s + 1 s * mod(index * 0.6180339887, 1)\nstate level = 1 rate -level * level / 20 s\nevery wait { level += 0.1 } }\nuse tank[" + std::to_string(n) + "] = Tank()\n";
 }
 
-void scale(const char* name, std::string (*make)(u32), const u32 n, const Oracle& oracle = {})
+// Machines that run alone but report to a supervisor every ten seconds.
+std::string plant(const u32 n)
 {
-    const std::string tag = std::string(name) + "/" + std::to_string(n);
+    return "run 1000 s\nvar pace = 1\npart Cell { param wait = 1 s + 1 s * mod(index * 0.6180339887, 1)\nvar made = 0\nstate heat = 1 rate pace * 1 Hz - heat / 20 s\nevery wait { made += pace; heat += 0.1 } }\nuse cell[" + std::to_string(n) +
+        "] = Cell()\nevery 10 s { pace = mean(cell.made) > 100 ? 0.5 : 1 }\n";
+}
+
+void scale(const char* name, std::string (*make)(u32), const u32 n, const Oracle& oracle = {}, const u32 threads = 1U)
+{
+    const std::string tag = std::string(name) + "/" + std::to_string(n) + (threads == 1U ? "" : "/" + std::to_string(threads) + " threads");
     Sim s(make(n), oracle);
+    Pool pool(threads);
+    s.w->crew = pool.crew();
     // Warm up one period, then grow the span until it takes long enough to time.
     double now = 2.0;
     s.run(now);
@@ -217,18 +228,21 @@ int main(int argc, char** argv)
 {
     const std::string what = argc > 1 ? argv[1] : "";
     const u32 n = argc > 2 ? static_cast<u32>(std::strtoul(argv[2], nullptr, 10)) : 1000U;
+    const u32 threads = argc > 3 && what != "scenario" ? std::max(1U, static_cast<u32>(std::strtoul(argv[3], nullptr, 10))) : 1U;
     if (what == "timers") {
-        scale("timers", timers, n);
+        scale("timers", timers, n, {}, threads);
     } else if (what == "cohort") {
-        scale("cohort", cohort, n);
+        scale("cohort", cohort, n, {}, threads);
     } else if (what == "split") {
         scale("split", cohort, n, {.split = true});
     } else if (what == "rooms") {
-        scale("rooms", rooms, n);
+        scale("rooms", rooms, n, {}, threads);
     } else if (what == "eager") {
         scale("eager", tanks, n, {.eager = true});
     } else if (what == "tanks") {
-        scale("tanks", tanks, n);
+        scale("tanks", tanks, n, {}, threads);
+    } else if (what == "plant") {
+        scale("plant", plant, n, {}, threads);
     } else if (what == "latency") {
         latency("timers", timers(10000U));
         latency("rooms", rooms(1000U));
@@ -238,7 +252,7 @@ int main(int argc, char** argv)
         const auto stem = path.substr(path.rfind('/') + 1U);
         scenario(path, {.eager = mode == "eager", .solver = mode == "rk45" ? 1U : none}, stem + "/" + mode);
     } else {
-        std::fprintf(stderr, "usage: scale_bench timers|cohort|split|rooms|tanks|eager|latency N | scenario FILE auto|rk45|eager\n");
+        std::fprintf(stderr, "usage: scale_bench timers|cohort|split|rooms|tanks|eager|plant N [THREADS] | latency | scenario FILE auto|rk45|eager\n");
         return 2;
     }
     return 0;

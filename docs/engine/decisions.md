@@ -35,7 +35,8 @@ order. Nanoseconds per pop and push:
 The calendar queue went quadratic when events cluster or tie, which is the normal
 case here. Radix wins from 100,000 pending events on uneven times, but lost on
 periodic ones (163 against 137 ns at a million). Cohorts already keep queues
-short. *Would change it:* a real scenario with 100,000 independent timers.
+short. Since no. 10, independent timers sit in many short queues, which removes
+the case where radix would win.
 
 ## 5. Look-ahead for conditions
 
@@ -68,3 +69,15 @@ The first version had a floor of 1e-9 in the display unit, so the same model
 gave other results in `pF` than in `F`. The floor now follows the largest size
 each state has reached. *Cost:* eight more bytes per state in every snapshot, and
 snapshots and digests from before this change no longer match.
+
+## 10. Many short queues instead of a faster one
+
+With one queue, a million entities are visited in time order, which is random
+order in memory. Most of the time went into waiting for memory, so a better queue
+alone could not fix it. Lanes change the order of the work, not of the results,
+and give parallelism for free. The split is conservative: whatever cannot be shown
+to be independent stays in the main lane. *Cost:* about 600 lines; a main loop
+much faster than the elements pays for looking at the lanes (up to 17 % in the worst case
+we built); a failed run leaves other parts slightly ahead; old snapshots no longer
+load. *Would change it:* scenarios of elements that only talk over links; they need
+a look-ahead from link delay, which lanes do not have.

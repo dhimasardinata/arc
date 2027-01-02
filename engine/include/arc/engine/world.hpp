@@ -5,8 +5,13 @@
 // Every mutable value lives in a flat array, so copying a world is a handful of
 // memory copies. Continuous states advance only when an event touches them.
 // Observation never feeds back: reading a world cannot change its future.
+//
+// A `Lane` runs events. A `World` is the main lane plus, when the scenario falls
+// apart into independent groups, side lanes that run ahead between two events of
+// the main one. See lanes.hpp for why that changes no result.
 
 #include "arc/engine/compile.hpp"
+#include "arc/engine/lanes.hpp"
 #include "arc/engine/queue.hpp"
 
 namespace arc::engine {
@@ -25,6 +30,7 @@ struct Oracle {
     bool split{};      // one queue entry per element instead of cohorts
     bool eager{};      // advance every island at every event
     u32 solver{none};  // replace the scenario's solver
+    u32 lanes{};       // most side lanes; 1 keeps everything in one, 0 chooses
 };
 
 enum class Mark : u32 { note,
@@ -88,7 +94,44 @@ inline constexpr u32 unit_step = unit_limit + 1U;
     return static_cast<i64>(math::floor(s * 1e9 + 0.5));
 }
 
-struct World {
+// Runs job(context, i) for every i below count, on as many threads as it likes.
+// The engine has no threads of its own; a host may lend it some.
+struct Crew {
+    void* self{};
+    void (*run)(void* self, u32 count, void* context, void (*job)(void*, u32)){};
+};
+
+// A borrowed array of fixed length.
+template <typename T>
+struct View {
+    T* ptr{};
+    u32 len{};
+
+    void bind(Vec<T>& to) noexcept
+    {
+        ptr = to.ptr;
+        len = to.len;
+    }
+    [[nodiscard]] T& operator[](const u32 at) const noexcept
+    {
+#if defined(ARC_ENGINE_CHECKED)
+        if (at >= len) {
+            panic("index past the end of an engine array");
+        }
+#endif
+        return ptr[at];
+    }
+    [[nodiscard]] T* begin() const noexcept
+    {
+        return ptr;
+    }
+    [[nodiscard]] T* end() const noexcept
+    {
+        return ptr + len;
+    }
+};
+
+struct Lane {
     const Program& p;
     Limits limits{};
     Oracle oracle{};
@@ -98,16 +141,16 @@ struct World {
 
     // Snapshot state.
     Core core{};
-    Vec<double> v{};
-    Vec<i64> clock{};    // island -> time its states are valid at
-    Vec<double> pace{};  // island -> next step the solver will try
-    Vec<i64> reach{};    // island -> how far its next look-ahead goes
-    Vec<u32> stamp{};    // island -> version of its pending plan
-    Vec<double> peak{};  // state -> largest magnitude so far, island by island
-    Vec<u32> blame{};    // island -> last event that changed its course
-    Vec<u8> level{};     // guard -> last value of its condition
-    Vec<i64> busy{};     // link -> time its transmitter is free
-    Vec<u32> draws{};
+    View<double> v{};
+    View<i64> clock{};    // island -> time its states are valid at
+    View<double> pace{};  // island -> next step the solver will try
+    View<i64> reach{};    // island -> how far its next look-ahead goes
+    View<u32> stamp{};    // island -> version of its pending plan
+    View<double> peak{};  // state -> largest magnitude so far, island by island
+    View<u32> blame{};    // island -> last event that changed its course
+    View<u8> level{};     // guard -> last value of its condition
+    View<i64> busy{};     // link -> time its transmitter is free
+    View<u32> draws{};
     Vec<Load> loads{};
     Heap<4> heap{};
     ScanQueue scan{};
@@ -119,7 +162,7 @@ struct World {
     Text why{};
 
     // Scratch.
-    Vec<u32> peak_at{};  // island -> its first entry in `peak`
+    View<u32> peak_at{};  // island -> its first entry in `peak`
     Vec<double> regs{};
     Vec<double> work_x{};
     Vec<double> work_k{};
@@ -132,8 +175,8 @@ struct World {
     };
     Vec<Undo> undo{};
     Vec<u32> dirty{};
-    Vec<u8> island_mark{};
-    Vec<u8> guard_mark{};
+    View<u8> island_mark{};
+    View<u8> guard_mark{};
     double t{};
     double* rates{};
     double* out{};
@@ -145,40 +188,47 @@ struct World {
     bool observing{};
     i64 horizon{};
     u32 solver{};
-    u32 evals{};
+    u64 evals{};
 
-    explicit World(const Program& program, const u64 seed, const Limits& bounds = {}, const Oracle& slow = {}) noexcept
+    // Lanes.
+    const Split* split{};  // none while one lane does everything
+    Lane* sides{};         // on the main lane only
+    u32 number{};
+    u32 gap{1U};  // distance between event numbers, so that lanes never share one
+    u64 turn_rank{};
+    Vec<u64> ranks{};  // on side lanes: rank of the event behind each note
+    struct Others {    // what all other lanes hold, as of the last meeting
+        u64 events{};
+        u64 work{};
+        u64 queue{};
+    } others{};
+    u32 queued{};
+    bool more{};
+    i64 soon{};          // no side lane has anything to do before
+    i64* tops{};         // side lane -> time of its next event
+    bool stirred{true};  // the order of side lanes in World::first is out of date
+
+    Lane(const Program& program, const Limits& bounds, const Oracle& slow) noexcept
         : p(program)
         , limits(bounds)
         , oracle(slow)
     {
-        core.seed = seed;
         solver = slow.solver == none ? p.syntax.solver : slow.solver;
         horizon = nanos(p.syntax.step);
-        v.resize(p.slots, 0.0);
-        clock.resize(p.islands(), 0);
-        pace.resize(p.islands(), p.syntax.step);
-        reach.resize(p.islands(), horizon);
-        stamp.resize(p.islands(), 0U);
-        blame.resize(p.islands(), 0U);
-        level.resize(p.guard_count, u8{0U});
-        busy.resize(p.link_count, 0);
-        draws.resize(p.draws, 0U);
+    }
+
+    void stock(const u32 widest) noexcept
+    {
         // Three windows: handlers, link settings, rates. A handler that reads a
         // state runs rate code mid-expression, so the windows must not overlap.
         regs.resize(p.regs * 3U + 1U, 0.0);
-        work_x.resize(p.widest * 2U + 1U, 0.0);
-        work_k.resize(p.widest * 7U + 1U, 0.0);
-        peak_at.resize(p.islands() + 1U, 0U);
-        for (u32 i = 0U; i < p.islands(); ++i) {
-            u32 count = 0U;
-            each_state(i, [&](const double, const u32) { ++count; });
-            peak_at[i + 1U] = peak_at[i] + count;
-        }
-        peak.resize(peak_at[p.islands()], 0.0);
-        island_mark.resize(p.islands(), u8{0U});
-        guard_mark.resize(p.guard_count, u8{0U});
-        start();
+        work_x.resize(widest * 2U + 1U, 0.0);
+        work_k.resize(widest * 7U + 1U, 0.0);
+    }
+
+    [[nodiscard]] static constexpr i64 never() noexcept
+    {
+        return 0x7fffffffffffffffLL;
     }
 
     // ---- interpreter -----------------------------------------------------
@@ -234,6 +284,9 @@ struct World {
             ++notes_lost;
             return;
         }
+        if (number != 0U) {
+            ranks.push(turn_rank);
+        }
         notes.push(Note{.time = core.now, .value = value, .id = core.id, .cause = cause == none ? running_cause : cause, .unit = task, .item = item, .mark = mark, .ref = ref});
     }
 
@@ -245,10 +298,21 @@ struct World {
         return random::unit(core.seed, random::fold(stream, item), (*draw)++);
     }
 
+    // Side lanes may only touch what is theirs. Checked builds make sure.
+    void mine([[maybe_unused]] const u32 island) const noexcept
+    {
+#if defined(ARC_ENGINE_CHECKED)
+        if (number != 0U && island != none && split->island_lane[island] != number) {
+            panic("a side lane reached into another");
+        }
+#endif
+    }
+
     // Brings a state's island to the present before it is read or written.
     void ensure(const u32 slot) noexcept
     {
         const u32 island = p.home[slot];
+        mine(island);
         if (island != none && clock[island] != core.now) {
             refresh(island);
         }
@@ -617,7 +681,7 @@ struct World {
     // Work is counted per routine; long integrations check it as they go.
     [[nodiscard]] bool spent() noexcept
     {
-        if (core.work > limits.work) {
+        if (core.work + others.work > limits.work) {
             fail("the compute limit was reached");
             return true;
         }
@@ -782,7 +846,7 @@ struct World {
                 hit = level[p.island_guards[i]] == 0U && truth(p.island_guards[i], owner, element);
             }
             noting = keep;
-            if (core.failed != 0U && core.work <= limits.work) {
+            if (core.failed != 0U && core.work + others.work <= limits.work) {
                 // Trouble ahead is not trouble yet: an event may come first.
                 // The look-ahead stops short of it and the run decides.
                 core.failed = 0U;
@@ -862,6 +926,7 @@ struct World {
         for (u32 i = first; i < last; ++i) {
             const u32 reader = p.watchers[i];
             if ((reader & guard_bit) == 0U) {
+                mine(reader);
                 if (clock[reader] != core.now) {
                     refresh(reader);
                 }
@@ -1002,9 +1067,26 @@ struct World {
     void push(const Event& event) noexcept
     {
         const u32 size = oracle.scan ? scan.size() : heap.size();
-        if (size >= limits.queue) {
+        if (size + others.queue >= limits.queue) {
             fail("too many pending events");
             return;
+        }
+        if (split != nullptr) {
+            const u32 to = split->owner(p, static_cast<u32>(event.rank >> 32U) & 0xfffffU, static_cast<u32>(event.rank));
+            if (number == 0U && to != 0U) {
+                sides[to - 1U].heap.push(event);
+                ++sides[to - 1U].queued;
+                ++others.queue;
+                stirred = true;
+                soon = least(soon, event.time);
+                tops[to - 1U] = least(tops[to - 1U], event.time);
+                return;
+            }
+#if defined(ARC_ENGINE_CHECKED)
+            if (number != 0U && to != number && static_cast<u32>(event.rank >> 32U) % (1U << 20U) != unit_arrive) {
+                panic("a side lane booked an event for another");
+            }
+#endif
         }
         oracle.scan ? scan.push(event) : heap.push(event);
     }
@@ -1055,6 +1137,20 @@ struct World {
         }
     }
 
+    // The elements that one queue entry of a cohort serves.
+    struct Group {
+        const u32* items{};  // none when it is all of them
+        u32 count{};
+    };
+    [[nodiscard]] Group group(const u32 at, const u32 lane) const noexcept
+    {
+        if (split == nullptr || split->main_only[at] != 0U) {
+            return Group{.count = p.blocks[p.tasks[at].block].count};
+        }
+        const u32 cell = lane * p.blocks.len + p.tasks[at].block;
+        return Group{.items = split->group.ptr + split->group_at[cell], .count = split->group_at[cell + 1U] - split->group_at[cell]};
+    }
+
     void start() noexcept
     {
         for (const auto& init : p.inits) {
@@ -1091,8 +1187,19 @@ struct World {
                 push(Event{.rank = rank(delta_last, at + 1U, 0U)});
                 continue;
             }
-            const u32 count = job.cohort && !oracle.split ? 1U : p.blocks[job.block].count;
-            for (u32 element = 0U; element < count && core.failed == 0U; ++element) {
+            const bool grouped = job.cohort && !oracle.split;
+            const bool apart = grouped && split != nullptr && split->main_only[at] == 0U;  // one entry a lane
+            const u32 count = apart ? split->lanes : grouped ? 1U
+                                                             : p.blocks[job.block].count;
+            for (u32 i = 0U; i < count && core.failed == 0U; ++i) {
+                u32 element = i;
+                if (apart) {
+                    const Group g = group(at, i);
+                    if (g.count == 0U) {
+                        continue;
+                    }
+                    element = g.items[0];
+                }
                 begin(at, element);
                 const u32 first = job.job == Job::every ? job.phase : job.timer;
                 book(at, element, first == none ? 0.0 : timer(first));
@@ -1134,7 +1241,7 @@ struct World {
             write(block.base + element * block.stride + job.off, up ? 1.0 : 0.0);
             // A fault's end is booked by its start, so it lasts what it says.
             if (const u32 off = at + 1U; up && off < p.tasks.len && p.tasks[off].job == Job::clear && core.failed == 0U) {
-                if (!p.tasks[off].cohort || oracle.split || element == 0U) {
+                if (!p.tasks[off].cohort || oracle.split || element == static_cast<u32>(event.rank)) {
                     begin(off, element);
                     book(off, element, timer(p.tasks[off].phase));
                     begin(at, element);
@@ -1186,6 +1293,10 @@ struct World {
         }
     }
 
+    // Defined with World: lends the side lanes to a large observation.
+    inline void foresee() noexcept;
+    inline void forget() noexcept;
+
     void record() noexcept
     {
         look();
@@ -1208,6 +1319,7 @@ struct World {
             exec(p.record, 0U, regs.ptr);
         }
         unlook();
+        forget();
     }
 
     // Writes time and every column as of now, without disturbing the run.
@@ -1231,13 +1343,239 @@ struct World {
         return oracle.scan ? scan.size() == 0U : heap.size() == 0U;
     }
 
+    // Runs one event that has left the queue.
+    void turn(const Event& event) noexcept
+    {
+        core.now = event.time;
+        core.begun = 1U;
+        core.delta = static_cast<u32>(event.rank >> 52U);
+        turn_rank = event.rank;
+        const u32 unit = static_cast<u32>(event.rank >> 32U) & 0xfffffU;
+        const u32 element = static_cast<u32>(event.rank);
+        core.id += gap;
+        origin = unit == unit_step ? event.cause : core.id;
+        if (oracle.eager) {
+            for (u32 i = 0U; i < p.islands(); ++i) {
+                if (clock[i] != core.now && !guarded(i)) {
+                    refresh(i);
+                }
+            }
+        }
+        if (unit == unit_step) {
+            if (event.stamp == stamp[element]) {
+                task = none;
+                if (core.delta == delta_plan) {
+                    plan(element);
+                } else {
+                    const i64 bracket = reach[element];
+                    refresh(element);
+                    touch(element);
+                    reach[element] = bracket;
+                    settle();
+                }
+            } else {
+                core.id -= gap;
+            }
+        } else if (unit == unit_arrive || unit == unit_poke) {
+            arrive(event);
+        } else {
+            dispatch(event, unit - 1U, element);
+        }
+        if (core.events + others.events > limits.events || core.work + others.work > limits.work) {
+            fail(core.events + others.events > limits.events ? "the event limit was reached" : "the compute limit was reached");
+        }
+    }
+
+    // On a side lane: runs everything before `bound`, or a slice of it.
+    void drive(const Event& bound) noexcept
+    {
+        constexpr u64 most_events = 1U << 14U;
+        constexpr u64 most_work = 1U << 22U;
+        more = false;
+        while (core.failed == 0U && heap.size() != 0U && before(heap.top(), bound)) {
+            if (core.events >= most_events || core.work >= most_work) {
+                more = true;
+                return;
+            }
+            const Event event = heap.top();
+            heap.pop();
+            turn(event);
+        }
+    }
+
+    // On a side lane: reads ahead what the main lane is about to read.
+    void gaze(const i64 now, const u32 kind) noexcept
+    {
+        core.now = now;
+        task = none;
+        look();
+        for (u32 i = split->gaze_at[kind][number]; i < split->gaze_at[kind][number + 1U] && core.failed == 0U; ++i) {
+            const u32 island = split->gaze[kind][i];
+            if (clock[island] != now) {
+                refresh(island);
+            }
+        }
+    }
+
+    void dispatch(const Event& event, const u32 at, const u32 element) noexcept
+    {
+        const Task& job = p.tasks[at];
+        if (job.job == Job::record) {
+            foresee();
+            record();
+            if (p.syntax.sample <= 9e9 - seconds(core.now)) {
+                push(Event{.time = core.now + nanos(p.syntax.sample), .rank = event.rank});
+            }
+            return;
+        }
+        if (job.cohort && !oracle.split) {
+            const Group g = group(at, number);
+            const u64 rest = turn_rank & ~u64{0xffffffffU};
+            for (u32 i = 0U; i < g.count && core.failed == 0U && core.stopped == 0U; ++i) {
+                const u32 one = g.items == nullptr ? i : g.items[i];
+                turn_rank = rest | one;
+                if (i != 0U) {
+                    origin = core.id += gap;  // each element is a cause of its own
+                }
+                fire(event, at, one);
+            }
+        } else {
+            fire(event, at, element);
+        }
+        if (job.job == Job::every && core.failed == 0U) {
+            begin(at, element);
+            const double wait = timer(job.timer);
+            if (!(wait >= 1e-9)) {
+                fail("a period must be at least 1 ns");
+                return;
+            }
+            book(at, element, wait);
+        }
+    }
+};
+
+struct World : Lane {
+    // Storage behind the lanes' views.
+    Vec<double> all_v{};
+    Vec<i64> all_clock{};
+    Vec<double> all_pace{};
+    Vec<i64> all_reach{};
+    Vec<u32> all_stamp{};
+    Vec<double> all_peak{};
+    Vec<u32> all_blame{};
+    Vec<u8> all_level{};
+    Vec<i64> all_busy{};
+    Vec<u32> all_draws{};
+    Vec<u32> all_peak_at{};
+    Vec<u8> all_island_mark{};
+    Vec<u8> all_guard_mark{};
+
+    Crew crew{};  // none: side lanes take turns on the calling thread
+    Split parts{};
+    u32 side_count{};
+    Vec<i64> next{};  // behind `tops`
+    Vec<u32> active{};
+    Vec<u32> noted{};
+    Vec<u32> first{};  // tournament over the side lanes: who has the earliest event
+    u32 leaves{1U};
+    i64 hop{1000};
+    bool thin{};
+    Event bound{};
+
+    // Below this many instructions a slice is not worth waking threads for.
+    static constexpr u64 worth = 1U << 16U;
+    Heap<4> order{};
+    u64 last_work{};
+
+    explicit World(const Program& program, const u64 seed, const Limits& bounds = {}, const Oracle& slow = {}) noexcept
+        : Lane(program, bounds, slow)
+    {
+        core.seed = seed;
+        all_v.resize(p.slots, 0.0);
+        all_clock.resize(p.islands(), 0);
+        all_pace.resize(p.islands(), p.syntax.step);
+        all_reach.resize(p.islands(), horizon);
+        all_stamp.resize(p.islands(), 0U);
+        all_blame.resize(p.islands(), 0U);
+        all_level.resize(p.guard_count, u8{0U});
+        all_busy.resize(p.link_count, 0);
+        all_draws.resize(p.draws, 0U);
+        all_island_mark.resize(p.islands(), u8{0U});
+        all_guard_mark.resize(p.guard_count, u8{0U});
+        all_peak_at.resize(p.islands() + 1U, 0U);
+        for (u32 i = 0U; i < p.islands(); ++i) {
+            u32 count = 0U;
+            for (u32 m = p.member_at[i]; m < p.member_at[i + 1U]; ++m) {
+                count += p.clusters[p.members[m].cluster].count;
+            }
+            all_peak_at[i + 1U] = all_peak_at[i] + count;
+        }
+        all_peak.resize(all_peak_at[p.islands()], 0.0);
+        bind(*this);
+        stock(p.widest);
+        soon = never();
+        if (!oracle.scan && !oracle.eager && oracle.lanes != 1U && Splitter{.p = p, .out = parts}.run(oracle.lanes)) {
+            side_count = parts.lanes - 1U;
+            split = &parts;
+            gap = parts.lanes;
+            next.resize(side_count, never());
+            while (leaves < side_count) {
+                leaves *= 2U;
+            }
+            first.resize(leaves * 2U, none);
+            tops = next.ptr;
+            sides = static_cast<Lane*>(take(size_t{side_count} * sizeof(Lane)));
+            for (u32 i = 0U; i < side_count; ++i) {
+                Lane& side = *::new (&sides[i], Here{}) Lane{p, limits, oracle};
+                bind(side);
+                side.stock(parts.widest[i + 1U]);
+                side.split = &parts;
+                side.number = i + 1U;
+                side.gap = gap;
+                side.core.id = i + 1U;
+                side.core.seed = seed;
+            }
+        }
+        start();
+    }
+
+    World(const World&) = delete;
+    World& operator=(const World&) = delete;
+
+    ~World()
+    {
+        for (u32 i = 0U; i < side_count; ++i) {
+            sides[i].~Lane();
+        }
+        give(sides);
+    }
+
+    void bind(Lane& lane) noexcept
+    {
+        lane.v.bind(all_v);
+        lane.clock.bind(all_clock);
+        lane.pace.bind(all_pace);
+        lane.reach.bind(all_reach);
+        lane.stamp.bind(all_stamp);
+        lane.peak.bind(all_peak);
+        lane.blame.bind(all_blame);
+        lane.level.bind(all_level);
+        lane.busy.bind(all_busy);
+        lane.draws.bind(all_draws);
+        lane.peak_at.bind(all_peak_at);
+        lane.island_mark.bind(all_island_mark);
+        lane.guard_mark.bind(all_guard_mark);
+    }
+
+    // ---- running -----------------------------------------------------------
+
     // Processes every event up to and including `until`.
     Status run(const i64 until, u64 budget = ~u64{0U}) noexcept
     {
         const u32 width = p.columns.len + 1U;
-        while (core.failed == 0U && core.stopped == 0U && !idle()) {
-            const Event event = oracle.scan ? scan.top() : heap.top();
-            if (event.time > until) {
+        while (core.failed == 0U && core.stopped == 0U) {
+            const bool due = !idle() && (oracle.scan ? scan.top() : heap.top()).time <= until;
+            if (!due && soon > until) {
                 break;
             }
             if (rows.len / width >= limits.rows) {
@@ -1246,45 +1584,33 @@ struct World {
             if (budget == 0U) {
                 return Status::budget;
             }
-            --budget;
-            oracle.scan ? scan.pop() : heap.pop();
-            core.now = event.time;
-            core.begun = 1U;
-            core.delta = static_cast<u32>(event.rank >> 52U);
-            const u32 unit = static_cast<u32>(event.rank >> 32U) & 0xfffffU;
-            const u32 element = static_cast<u32>(event.rank);
-            ++core.id;
-            origin = unit == unit_step ? event.cause : core.id;
-            if (oracle.eager) {
-                for (u32 i = 0U; i < p.islands(); ++i) {
-                    if (clock[i] != core.now && !guarded(i)) {
-                        refresh(i);
-                    }
-                }
-            }
-            if (unit == unit_step) {
-                if (event.stamp == stamp[element]) {
-                    task = none;
-                    if (core.delta == delta_plan) {
-                        plan(element);
-                    } else {
-                        const i64 bracket = reach[element];
-                        refresh(element);
-                        touch(element);
-                        reach[element] = bracket;
-                        settle();
+            Event event = due ? (oracle.scan ? scan.top() : heap.top()) : Event{.time = until, .rank = ~u64{0U}, .seq = ~0U};
+            if (soon <= event.time) {
+                if (budget != ~u64{0U}) {
+                    if (single(event)) {
+                        --budget;
+                        continue;
                     }
                 } else {
-                    --core.id;
+                    // Few events before the next meeting: looking at every lane
+                    // would cost more than merging them one by one.
+                    u32 few = thin ? side_count / 16U : 0U;
+                    while (few != 0U && core.failed == 0U && single(event)) {
+                        --few;
+                    }
+                    if (few == 0U && core.failed == 0U) {
+                        const u64 held = core.events;
+                        window(event);
+                        thin = core.events - held < side_count / 16U;
+                    }
                 }
-            } else if (unit == unit_arrive || unit == unit_poke) {
-                arrive(event);
-            } else {
-                dispatch(event, unit - 1U, element);
+                if (core.failed != 0U || !due) {
+                    continue;
+                }
             }
-            if (core.events > limits.events || core.work > limits.work) {
-                fail(core.events > limits.events ? "the event limit was reached" : "the compute limit was reached");
-            }
+            budget -= budget == ~u64{0U} ? 0U : 1U;
+            oracle.scan ? scan.pop() : heap.pop();
+            turn(event);
         }
         if (core.failed != 0U) {
             return Status::failed;
@@ -1296,29 +1622,259 @@ struct World {
         return Status::ok;
     }
 
-    void dispatch(const Event& event, const u32 at, const u32 element) noexcept
+    // Like run(), for hosts that need control back now and then. Stops after
+    // about `budget` events, always between two instants. Lanes keep their speed
+    // here, which an exact count would cost them.
+    Status stroll(const i64 until, const u64 budget) noexcept
     {
-        const Task& job = p.tasks[at];
-        if (job.job == Job::record) {
-            record();
-            if (p.syntax.sample <= 9e9 - seconds(core.now)) {
-                push(Event{.time = core.now + nanos(p.syntax.sample), .rank = event.rank});
+        if (side_count == 0U) {
+            return run(until, budget);
+        }
+        const u64 from = core.events;
+        for (;;) {
+            const u64 held = core.events;
+            const i64 to = until - core.now > hop ? core.now + hop : until;
+            const Status status = run(to);
+            const u64 used = core.events - held;
+            if (used < budget / 4U && hop < nanos(1e6)) {
+                hop *= 2;
+            } else if (used > budget && hop > 1) {
+                hop /= 2;
             }
+            if (status != Status::ok || to >= until) {
+                return status;
+            }
+            if (core.events - from >= budget) {
+                return Status::budget;
+            }
+        }
+    }
+
+    void spread(const u32 count, void (*job)(void*, u32), const bool wide) noexcept
+    {
+        if (wide && count > 1U && crew.run != nullptr) {
+            crew.run(crew.self, count, this, job);
             return;
         }
-        const bool group = job.cohort && !oracle.split;
-        const u32 count = group ? p.blocks[job.block].count : 1U;
-        for (u32 i = 0U; i < count && core.failed == 0U && core.stopped == 0U; ++i) {
-            fire(event, at, group ? i : element);
+        for (u32 i = 0U; i < count; ++i) {
+            job(this, i);
         }
-        if (job.job == Job::every && core.failed == 0U) {
-            begin(at, element);
-            const double wait = timer(job.timer);
-            if (!(wait >= 1e-9)) {
-                fail("a period must be at least 1 ns");
-                return;
+    }
+
+    // Tells a side lane what the others hold, for limits on the whole world.
+    void brief(Lane& side) noexcept
+    {
+        side.noting = noting;
+        side.chatty = chatty;
+        side.others = Others{.events = core.events, .work = core.work, .queue = u64{heap.size()} + others.queue - side.queued};
+    }
+
+    void collect(Lane& side) noexcept
+    {
+        core.begun = 1U;
+        core.events += side.core.events;
+        core.work += side.core.work;
+        evals += side.evals;
+        side.core.events = side.core.work = side.evals = 0U;
+        others.queue += side.heap.size();
+        others.queue -= side.queued;
+        side.queued = side.heap.size();
+        tops[side.number - 1U] = side.heap.size() == 0U ? never() : side.heap.top().time;
+    }
+
+    void refresh_soon() noexcept
+    {
+        soon = never();
+        for (const i64 time : next) {
+            soon = least(soon, time);
+        }
+    }
+
+    // Runs every side lane up to, not including, `limit`. Lanes get slices, so
+    // that limits on the whole world hold within a slice per lane.
+    void window(const Event& limit) noexcept
+    {
+        bound = limit;
+        stirred = true;
+        active.clear();
+        noted.clear();
+        for (u32 i = 0U; i < side_count; ++i) {
+            if (next[i] <= limit.time) {
+                active.push(i);
             }
-            book(at, element, wait);
+        }
+        bool sound = true;
+        bool within = true;
+        for (u32 count = active.len; count != 0U && within;) {
+            for (u32 i = 0U; i < count; ++i) {
+                brief(sides[active[i]]);
+            }
+            const auto job = [](void* self, const u32 i) {
+                World& w = *static_cast<World*>(self);
+                w.sides[w.active[i]].drive(w.bound);
+            };
+            spread(count, job, last_work > worth);
+            const u64 from = core.work;
+            u32 kept = 0U;
+            for (u32 i = 0U; i < count; ++i) {
+                Lane& side = sides[active[i]];
+                collect(side);
+                sound = sound && side.core.failed == 0U;
+                if (side.more) {
+                    active[kept++] = active[i];
+                } else if (side.notes.len != 0U) {
+                    noted.push(active[i]);
+                }
+            }
+            last_work = core.work - from;
+            count = kept;
+            within = core.events <= limits.events && core.work <= limits.work;
+        }
+        refresh_soon();
+        if (!sound) {
+            blame_side();
+        }
+        gather();
+        if (!within) {
+            task = none;
+            core.now = most(core.now, least(soon, limit.time));  // how far every lane got
+            fail(core.events > limits.events ? "the event limit was reached" : "the compute limit was reached");
+        }
+    }
+
+    [[nodiscard]] u32 sooner(const u32 a, const u32 b) const noexcept
+    {
+        return a == none || (b != none && before(sides[b].heap.top(), sides[a].heap.top())) ? b : a;
+    }
+
+    // Runs the earliest event of any side lane if it comes before `limit`.
+    bool single(const Event& limit) noexcept
+    {
+        if (stirred) {
+            stirred = false;
+            for (u32 i = 0U; i < side_count; ++i) {
+                first[leaves + i] = sides[i].heap.size() == 0U ? none : i;
+            }
+            for (u32 i = leaves - 1U; i != 0U; --i) {
+                first[i] = sooner(first[i * 2U], first[i * 2U + 1U]);
+            }
+        }
+        const u32 best = first[1];
+        if (best == none || !before(sides[best].heap.top(), limit)) {
+            return false;
+        }
+        Lane& side = sides[best];
+        brief(side);
+        const Event event = side.heap.top();
+        side.heap.pop();
+        side.turn(event);
+        collect(side);
+        core.now = event.time;
+        first[leaves + best] = side.heap.size() == 0U ? none : best;
+        for (u32 i = (leaves + best) / 2U; i != 0U; i /= 2U) {
+            first[i] = sooner(first[i * 2U], first[i * 2U + 1U]);
+        }
+        soon = first[1] == none ? never() : sides[first[1]].heap.top().time;
+        if (side.core.failed != 0U) {
+            blame_side();
+        }
+        if (side.notes.len != 0U) {
+            noted.clear();
+            noted.push(best);
+            gather();
+        }
+        return true;
+    }
+
+    // Takes over the earliest failure of a side lane. The other lanes may have
+    // run on to the end of their window by then.
+    void blame_side() noexcept
+    {
+        const Lane* first = nullptr;
+        for (u32 i = 0U; i < side_count; ++i) {
+            const Lane& side = sides[i];
+            if (side.core.failed != 0U && (first == nullptr || side.core.now < first->core.now || (side.core.now == first->core.now && side.turn_rank < first->turn_rank))) {
+                first = &side;
+            }
+        }
+        if (first == nullptr || core.failed != 0U) {
+            return;
+        }
+        core.failed = 1U;
+        core.now = first->core.now;
+        turn_rank = first->turn_rank;
+        why.buf.assign(first->why.buf);
+    }
+
+    // Merges what the side lanes noted into the order one queue would give.
+    void gather() noexcept
+    {
+        order.clear();
+        const auto offer = [&](const u32 i, const u32 at) {
+            if (at < sides[i].notes.len) {
+                order.push(Event{.time = sides[i].notes[at].time, .rank = sides[i].ranks[at], .seq = i, .load = at});
+            }
+        };
+        for (const u32 i : noted) {
+            offer(i, 0U);
+            notes_lost += sides[i].notes_lost;
+            sides[i].notes_lost = 0U;
+        }
+        const Event last{.time = core.now, .rank = turn_rank, .seq = ~0U};
+        while (order.size() != 0U) {
+            const Event event = order.top();
+            order.pop();
+            if (core.failed != 0U && !before(event, last)) {
+                break;
+            }
+            if (notes.len < limits.notes) {
+                notes.push(sides[event.seq].notes[event.load]);
+            } else {
+                ++notes_lost;
+            }
+            offer(event.seq, event.load + 1U);
+        }
+        for (const u32 i : noted) {
+            sides[i].notes.clear();
+            sides[i].ranks.clear();
+        }
+    }
+
+    // ---- large observations ------------------------------------------------
+
+    u32 gaze_kind{};
+    bool gazing{};
+
+    void foresee_all() noexcept
+    {
+        for (u32 kind = 0U; kind < (recording ? 2U : 1U) && core.failed == 0U; ++kind) {
+            const u32 wide = parts.gaze[kind].len;
+            if (wide < 64U) {
+                continue;
+            }
+            for (u32 i = 0U; i < side_count; ++i) {
+                brief(sides[i]);
+            }
+            gazing = true;
+            gaze_kind = kind;
+            const auto job = [](void* self, const u32 i) {
+                World& w = *static_cast<World*>(self);
+                w.sides[i].gaze(w.core.now, w.gaze_kind);
+            };
+            spread(side_count, job, wide > 2000U);
+            for (u32 i = 0U; i < side_count; ++i) {
+                collect(sides[i]);
+            }
+            blame_side();
+        }
+    }
+
+    void forget_all() noexcept
+    {
+        if (gazing) {
+            gazing = false;
+            const auto job = [](void* self, const u32 i) { static_cast<World*>(self)->sides[i].unlook(); };
+            spread(side_count, job, parts.gaze[0].len + parts.gaze[1].len > 2000U);
         }
     }
 
@@ -1389,35 +1945,48 @@ struct World {
 
     // ---- snapshots -------------------------------------------------------
 
-    static constexpr u64 magic = 0x33305041'4e534341ULL;  // "ACSNAP03"
+    static constexpr u64 magic = 0x34305041'4e534341ULL;  // "ACSNAP04"
+    static constexpr u32 head_size = 24U;                 // magic, program, digest of the rest
 
-    // In the order sections() visits them: arrays of fixed size, then the rest.
+    // Arrays of fixed size, in the order a snapshot holds them.
     static constexpr u32 fixed_sections = 10U;
-    static constexpr u32 load_section = fixed_sections;
-    static constexpr u32 queue_section = fixed_sections + 1U;
-    static constexpr u32 section_count = fixed_sections + 2U;
+    template <typename Fn>
+    void fixed(Fn&& fn) noexcept
+    {
+        fn(all_v);
+        fn(all_clock);
+        fn(all_pace);
+        fn(all_stamp);
+        fn(all_reach);
+        fn(all_level);
+        fn(all_busy);
+        fn(all_draws);
+        fn(all_blame);
+        fn(all_peak);
+    }
 
+    // Everything a snapshot holds after the lanes' cores.
     template <typename Fn>
     void sections(Fn&& fn) noexcept
     {
-        fn(v);
-        fn(clock);
-        fn(pace);
-        fn(stamp);
-        fn(reach);
-        fn(level);
-        fn(busy);
-        fn(draws);
-        fn(blame);
-        fn(peak);
+        fixed(fn);
         fn(loads);
         fn(oracle.scan ? scan.items : heap.items);
+        for (u32 i = 0U; i < side_count; ++i) {
+            fn(sides[i].loads);
+            fn(sides[i].heap.items);
+        }
+    }
+
+    [[nodiscard]] Lane& lane_at(const u32 at) noexcept
+    {
+        return at == 0U ? *this : sides[at - 1U];
     }
 
     void save(Vec<u8>& to) noexcept
     {
         to.clear();
-        u64 total = 24U + sizeof(Core);
+        u64 total = head_size + 8U + u64{side_count + 1U} * sizeof(Core);
         sections([&](const auto& part) { total += 8U + u64{part.len} * sizeof(*part.ptr) + 7U; });
         if (total > 0xfffffff0ULL) {
             return;
@@ -1427,9 +1996,11 @@ struct World {
             copy(to.ptr + to.len, from, bytes);
             to.len += static_cast<u32>(bytes);
         };
-        const u64 head[3] = {magic, p.hash, 0U};
+        const u64 head[4] = {magic, p.hash, 0U, side_count};
         put(head, sizeof(head));
-        put(&core, sizeof(core));
+        for (u32 i = 0U; i <= side_count; ++i) {
+            put(&lane_at(i).core, sizeof(Core));
+        }
         sections([&](const auto& part) {
             const u64 count = part.len;
             put(&count, 8U);
@@ -1438,7 +2009,7 @@ struct World {
                 to.ptr[to.len++] = 0U;
             }
         });
-        const u64 sum = digest(to.ptr + 24U, to.len - 24U);
+        const u64 sum = digest(to.ptr + head_size, to.len - head_size);
         copy(to.ptr + 16U, &sum, 8U);
     }
 
@@ -1455,114 +2026,178 @@ struct World {
         return random::mix(state);
     }
 
+    // One array inside a snapshot, not yet trusted.
+    struct Spot {
+        const u8* at{};
+        u32 count{};
+
+        template <typename T>
+        [[nodiscard]] T read(const u32 i) const noexcept
+        {
+            T out{};
+            copy(&out, at + size_t{i} * sizeof(T), sizeof(T));
+            return out;
+        }
+    };
+
+    [[nodiscard]] bool sound_load(const Load& load, const u32 count) const noexcept
+    {
+        if (load.count > 4U || (load.next != none && load.next >= count) || (load.link != none && (load.link >= p.links.len || load.link_item >= p.blocks[p.links[load.link].block].count))) {
+            return false;
+        }
+        for (u32 k = 0U; k < load.count; ++k) {
+            if (load.slot[k] >= p.slots) {
+                return false;
+            }
+            if (load.on[k] != none) {
+                if (load.on[k] >= p.tasks.len || p.tasks[load.on[k]].job != Job::on) {
+                    return false;
+                }
+                const Block& block = p.blocks[p.tasks[load.on[k]].block];
+                if (load.slot[k] < block.base || load.slot[k] - block.base >= block.count * block.stride) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    // A side lane may only hold messages between its own elements.
+    [[nodiscard]] bool sound_home(const Load& load, const u32 lane) const noexcept
+    {
+        if (lane == 0U) {
+            return true;
+        }
+        const auto inside = [&](const u32 block, const u32 item) { return p.blocks[block].count > 1U && parts.atom_lane[parts.atom_at[block] + item] == lane; };
+        if (load.link == none || !inside(p.links[load.link].block, load.link_item)) {
+            return false;
+        }
+        const Block& block = p.blocks[p.links[load.link].block];
+        for (u32 k = 0U; k < load.count; ++k) {
+            if (load.slot[k] < block.base || load.slot[k] >= block.base + block.count * block.stride || !inside(p.links[load.link].block, (load.slot[k] - block.base) / block.stride) || (load.on[k] != none && p.tasks[load.on[k]].block != p.links[load.link].block)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool sound_event(const Event& event, const i64 now, const u32 count, const u32 lane) const noexcept
+    {
+        const u32 unit = static_cast<u32>(event.rank >> 32U) & 0xfffffU;
+        const u32 element = static_cast<u32>(event.rank);
+        if (event.time < now) {
+            return false;
+        }
+        if (unit == unit_step) {
+            return element < p.islands() && (split == nullptr || parts.island_lane[element] == lane);
+        }
+        if (unit == unit_arrive || unit == unit_poke) {
+            return event.load < count;
+        }
+        return unit <= p.tasks.len && element < p.blocks[p.tasks[unit - 1U].block].count && p.tasks[unit - 1U].job != Job::on && (split == nullptr || parts.owner(p, unit, element) == lane);
+    }
+
     // Accepts only bytes written by save() for this very program. Indices are
     // range-checked as well: the digest finds accidents, not attackers.
     [[nodiscard]] bool restore(const u8* from, const u32 bytes) noexcept
     {
-        u64 head[3]{};
-        if (bytes < 24U + sizeof(Core) || bytes % 8U != 0U) {
+        const u32 cores = head_size + 8U;
+        const u32 body = cores + (side_count + 1U) * static_cast<u32>(sizeof(Core));
+        if (bytes < body || bytes % 8U != 0U) {
             return false;
         }
-        copy(head, from, 24U);
-        if (head[0] != magic || head[1] != p.hash || head[2] != digest(from + 24U, bytes - 24U)) {
+        u64 head[4]{};
+        copy(head, from, sizeof(head));
+        if (head[0] != magic || head[1] != p.hash || head[2] != digest(from + head_size, bytes - head_size) || head[3] != side_count) {
             return false;
         }
-        Core next{};
-        copy(&next, from + 24U, sizeof(Core));
-        u32 at = 24U + sizeof(Core);
+        const Spot core_spot{from + cores, side_count + 1U};
+        Vec<Spot> spots{};
+        u32 at = body;
         bool good = true;
-        const u32 fixed[fixed_sections] = {v.len, clock.len, pace.len, stamp.len, reach.len, level.len, busy.len, draws.len, blame.len, peak.len};
-        u32 section = 0U;
-        const u8* spots[section_count]{};
-        u32 counts[section_count]{};
         sections([&](const auto& part) {
             u64 count = 0U;
             if (good && bytes - at >= 8U) {
                 copy(&count, from + at, 8U);
                 at += 8U;
                 const u64 need = (count * sizeof(*part.ptr) + 7U) & ~u64{7U};
-                good = count < 0xffffffffU && need <= bytes - at && (section >= fixed_sections || count == fixed[section]);
+                good = count < 0xffffffffU && need <= bytes - at && (spots.len >= fixed_sections || count == part.len);
                 if (good) {
-                    spots[section] = from + at;
-                    counts[section] = static_cast<u32>(count);
+                    spots.push(Spot{from + at, static_cast<u32>(count)});
                     at += static_cast<u32>(need);
                 }
             } else {
                 good = false;
             }
-            ++section;
         });
-        good = good && at == bytes && counts[queue_section] <= limits.queue && next.now >= 0 && (next.free == none || next.free < counts[load_section]);
-        for (u32 i = 0U; good && i < counts[load_section]; ++i) {
-            Load load{};
-            copy(&load, spots[load_section] + size_t{i} * sizeof(Load), sizeof(Load));
-            good = load.count <= 4U && (load.next == none || load.next < counts[load_section]) && (load.link == none || (load.link < p.links.len && load.link_item < p.blocks[p.links[load.link].block].count));
-            for (u32 k = 0U; good && k < load.count; ++k) {
-                good = load.slot[k] < p.slots;
-                if (good && load.on[k] != none) {
-                    good = load.on[k] < p.tasks.len && p.tasks[load.on[k]].job == Job::on;
-                    if (good) {
-                        const Block& block = p.blocks[p.tasks[load.on[k]].block];
-                        good = load.slot[k] >= block.base && load.slot[k] - block.base < block.count * block.stride;
-                    }
-                }
+        if (!good || at != bytes) {
+            return false;
+        }
+        const Core main = core_spot.read<Core>(0U);
+        good = main.now >= 0;
+        u64 queue = 0U;
+        for (u32 lane = 0U; good && lane <= side_count; ++lane) {
+            const Core next_core = core_spot.read<Core>(lane);
+            const Spot load_spot = spots[fixed_sections + 2U * lane];
+            const Spot event_spot = spots[fixed_sections + 2U * lane + 1U];
+            queue += event_spot.count;
+            good = queue <= limits.queue && next_core.now >= 0 && (next_core.free == none || next_core.free < load_spot.count);
+            for (u32 i = 0U; good && i < load_spot.count; ++i) {
+                const Load load = load_spot.read<Load>(i);
+                good = sound_load(load, load_spot.count) && sound_home(load, lane);
+            }
+            // After a failure, other lanes may be past its instant.
+            const i64 now = lane == 0U || main.failed == 0U ? main.now : 0;
+            for (u32 i = 0U; good && i < event_spot.count; ++i) {
+                good = sound_event(event_spot.read<Event>(i), now, load_spot.count, lane);
             }
         }
-        for (u32 i = 0U; good && i < counts[queue_section]; ++i) {
-            Event event{};
-            copy(&event, spots[queue_section] + size_t{i} * sizeof(Event), sizeof(Event));
-            const u32 unit = static_cast<u32>(event.rank >> 32U) & 0xfffffU;
-            const u32 element = static_cast<u32>(event.rank);
-            good = event.time >= next.now;
-            if (unit == unit_step) {
-                good = good && element < p.islands();
-            } else if (unit == unit_arrive || unit == unit_poke) {
-                good = good && event.load < counts[load_section];
-            } else {
-                good = good && unit <= p.tasks.len && element < p.blocks[p.tasks[unit - 1U].block].count && p.tasks[unit - 1U].job != Job::on;
-            }
-        }
-        for (u32 i = 0U; good && i < counts[1]; ++i) {
-            i64 when = 0;
-            copy(&when, spots[1] + size_t{i} * 8U, 8U);
-            good = when >= 0 && when <= next.now;
-        }
-        for (u32 i = 0U; good && i < counts[4]; ++i) {
-            i64 bracket = 0;
-            copy(&bracket, spots[4] + size_t{i} * 8U, 8U);
-            good = bracket > 0 && bracket <= horizon;
-        }
-        const auto within = [&](const u32 which, const double low, const double high) {
-            for (u32 i = 0U; good && i < counts[which]; ++i) {
-                double x = 0.0;
-                copy(&x, spots[which] + size_t{i} * 8U, 8U);
+        const auto times = [&](const u32 which, const i64 low, const i64 high) {
+            for (u32 i = 0U; good && i < spots[which].count; ++i) {
+                const i64 x = spots[which].read<i64>(i);
                 good = x >= low && x <= high;
             }
         };
+        const auto within = [&](const u32 which, const double low, const double high) {
+            for (u32 i = 0U; good && i < spots[which].count; ++i) {
+                const double x = spots[which].read<double>(i);
+                good = x >= low && x <= high;
+            }
+        };
+        constexpr i64 end = 9000000000000000000LL;
         within(0U, -1.7976931348623157e308, 1.7976931348623157e308);
+        times(1U, 0, main.failed != 0U ? end : main.now);
         within(2U, p.syntax.step * 1e-15, p.syntax.step);
+        times(4U, 1, horizon);
+        times(6U, 0, end);
         within(9U, 0.0, 1.7976931348623157e308);
-        for (u32 i = 0U; good && i < counts[6]; ++i) {
-            i64 when = 0;
-            copy(&when, spots[6] + size_t{i} * 8U, 8U);
-            good = when >= 0 && when <= 9000000000000000000LL;
-        }
         if (!good) {
             return false;
         }
-        section = 0U;
+        u32 section = 0U;
         sections([&](auto& part) {
-            part.resize(counts[section]);
-            copy(part.ptr, spots[section], size_t{counts[section]} * sizeof(*part.ptr));
+            part.resize(spots[section].count);
+            copy(part.ptr, spots[section].at, size_t{spots[section].count} * sizeof(*part.ptr));
             ++section;
         });
-        if (oracle.scan) {
-            scan.best = none;
+        scan.best = none;
+        others = Others{};
+        for (u32 lane = 0U; lane <= side_count; ++lane) {
+            Lane& to = lane_at(lane);
+            to.core = core_spot.read<Core>(lane);
+            to.notes.clear();
+            to.why.buf.clear();
+            if (lane != 0U) {
+                to.ranks.clear();
+                to.queued = to.heap.size();
+                others.queue += to.queued;
+                tops[lane - 1U] = to.heap.size() == 0U ? never() : to.heap.top().time;
+            }
         }
-        core = next;
+        stirred = true;
+        thin = false;
+        refresh_soon();
         rows.clear();
-        notes.clear();
-        why.buf.clear();
         return true;
     }
 
@@ -1599,32 +2234,55 @@ struct World {
             state = random::fold(state, x);
         }
         u64 pending = 0U;
-        for (const auto& event : oracle.scan ? scan.items : heap.items) {
+        for (u32 lane = 0U; lane <= side_count; ++lane) {
+            pending += waiting(lane == 0U ? static_cast<const Lane&>(*this) : sides[lane - 1U]);
+        }
+        return random::fold(state, pending);
+    }
+
+    [[nodiscard]] u64 waiting(const Lane& lane) const noexcept
+    {
+        u64 pending = 0U;
+        for (const auto& event : oracle.scan ? lane.scan.items : lane.heap.items) {
             const u32 unit = static_cast<u32>(event.rank >> 32U) & 0xfffffU;
             if (unit == unit_step && event.stamp != stamp[static_cast<u32>(event.rank)]) {
                 continue;  // superseded plan
             }
-            if (oracle.split && unit != unit_arrive && unit != unit_poke && unit != unit_step && p.tasks[unit - 1U].cohort && static_cast<u32>(event.rank) != 0U) {
+            if (unit != unit_arrive && unit != unit_poke && unit != unit_step && p.tasks[unit - 1U].cohort && static_cast<u32>(event.rank) != 0U) {
                 continue;  // the cohort form books one entry for the group
             }
             u64 one = random::fold(static_cast<u64>(event.time), event.rank);
             if (unit == unit_arrive || unit == unit_poke) {
-                const Load& load = loads[event.load];
+                const Load& load = lane.loads[event.load];
                 for (u32 i = 0U; i < load.count; ++i) {
                     one = random::fold(random::fold(one, load.slot[i]), bits(load.value[i]));
                 }
             }
             pending += one;
         }
-        return random::fold(state, pending);
+        return pending;
     }
 
     [[nodiscard]] u64 bytes() const noexcept
     {
-        u64 total = sizeof(World);
+        u64 total = sizeof(World) + parts.bytes() + side_count * sizeof(Lane);
         const_cast<World*>(this)->sections([&](const auto& part) { total += u64{part.cap} * sizeof(*part.ptr); });
         return total;
     }
 };
+
+inline void Lane::foresee() noexcept
+{
+    if (sides != nullptr) {
+        static_cast<World*>(this)->foresee_all();
+    }
+}
+
+inline void Lane::forget() noexcept
+{
+    if (sides != nullptr) {
+        static_cast<World*>(this)->forget_all();
+    }
+}
 
 }  // namespace arc::engine

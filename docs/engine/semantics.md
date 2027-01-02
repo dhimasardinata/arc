@@ -11,6 +11,10 @@ declaration order in the source, so two things at the same instant run in the
 order they are written. The order never depends on when an event was scheduled,
 on memory addresses or on threads.
 
+Parts of a world that cannot affect each other may be computed ahead of one
+another. No result, digest or note shows it, with one exception: after a run has
+*failed*, the other parts may stand up to one main event past the failure.
+
 ## Continuous states
 
 States that influence each other form an *island*. Islands that do not are
@@ -47,7 +51,8 @@ of it. The run fails only if nothing intervenes before that moment.
 | --- | --- |
 | run again; recorded or not; paused, inspected, rewound | bit for bit equal |
 | g++ or clang, AVX2/FMA machine flags, WebAssembly | bit for bit equal |
-| linear-search queue, or one event per element | bit for bit equal |
+| linear-search queue, one event per element, or one lane | bit for bit equal |
+| any number of threads | bit for bit equal |
 | another solver, tolerance or `step` | equal within the numerical error |
 | another engine version | may differ; `replay` says so |
 

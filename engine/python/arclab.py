@@ -34,6 +34,7 @@ def _load() -> ctypes.CDLL:
         "arc_describe": (None, [_ptr]),
         "arc_notes": (None, [_ptr]),
         "arc_report": (None, [_ptr]),
+        "arc_threads": (None, [_ptr, _u32]),
         "arc_run": (_u32, [_ptr, _double, _double]),
         "arc_now": (_double, [_ptr]),
         "arc_rows": (_ptr, [_ptr]),
@@ -60,8 +61,11 @@ class Lab:
 
     _lib = None
 
-    def __init__(self, source: str, values: dict | None = None, seed: int = -1, max_work: float = 0):
-        """`values` override parameters: text with a unit, or a float in SI units."""
+    def __init__(self, source: str, values: dict | None = None, seed: int = -1, max_work: float = 0, threads: int = 1):
+        """`values` override parameters: text with a unit, or a float in SI units.
+
+        `threads` may speed up large arrays; 0 means every core. Results do not change.
+        """
         self._world = None
         if Lab._lib is None:
             Lab._lib = _load()
@@ -75,6 +79,7 @@ class Lab:
         if not self._lib.arc_ready(self._world):
             fault = self._json("arc_fault")
             raise ScenarioError(f"line {fault['line']}: {fault['message']}")
+        self._lib.arc_threads(self._world, threads)
         self.about = self._json("arc_describe")
         self.columns = ["time"] + [column["name"] for column in self.about["columns"]]
         self.rows: list[tuple[float, ...]] = []

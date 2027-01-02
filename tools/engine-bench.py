@@ -55,10 +55,25 @@ def machine() -> dict:
     }
 
 
+def threaded(quick: bool) -> list[tuple[str, str]]:
+    big = "100000" if quick else "1000000"
+    return [
+        ("timers", "10000"),
+        ("timers", big),
+        ("tanks", big),
+        ("cohort", big),
+        ("rooms", "10000"),
+        ("plant", "100000"),
+    ]
+
+
 def cases(quick: bool) -> list[list[str]]:
     sizes = [1, 1000, 100000] if quick else [1, 100, 1000, 10000, 100000, 1000000]
-    out = [[name, str(n)] for name in ("timers", "cohort", "tanks") for n in sizes]
+    out = [[name, str(n)] for name in ("timers", "cohort", "tanks", "plant") for n in sizes]
     out += [["rooms", str(n)] for n in sizes if n <= 100000]
+    cores = os.cpu_count() or 1
+    spread = [str(k) for k in (2, 4, 8, 16, 32, 64) if k <= cores]
+    out += [[name, n, k] for name, n in threaded(quick) for k in spread]
     out += [["split", "1000"], ["eager", "1"], ["eager", "100"], ["eager", "1000"], ["latency"]]
     for scenario in sorted((ROOT / "scenarios").glob("*.arc")):
         out.append(["scenario", str(scenario.relative_to(ROOT)), "auto"])
@@ -69,7 +84,9 @@ def cases(quick: bool) -> list[list[str]]:
 def measure(repeats: int, quick: bool) -> dict:
     begin = time.perf_counter()
     subprocess.run(
-        [COMPILER, *FLAGS, "engine/bench/scale_bench.cpp", "-o", str(OUT / "scale_bench")], cwd=ROOT, check=True
+        [COMPILER, *FLAGS, "engine/bench/scale_bench.cpp", "-pthread", "-o", str(OUT / "scale_bench")],
+        cwd=ROOT,
+        check=True,
     )
     results: dict[str, dict] = {}
 

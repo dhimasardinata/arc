@@ -1,8 +1,8 @@
 # Verification
 
 ```sh
-tools/engine.sh test        # unit to equivalence, all examples, Python (15 s)
-tools/engine.sh sanitize    # the same under ASan, UBSan and bounds checks (35 s)
+tools/engine.sh test        # unit to equivalence, all examples, Python (45 s)
+tools/engine.sh sanitize    # the same under ASan, UBSan, bounds checks and TSan (4 min)
 tools/engine.sh cross       # g++, clang with AVX2/FMA, WebAssembly: same digests
 tools/engine.sh verify      # determinism and solver checks of each scenario (20 s)
 tools/engine.sh lab && tools/engine.sh browser   # the page, in Chromium (30 s)
@@ -20,11 +20,13 @@ runs all of them on pull requests and on pushes to `main` that touch the engine.
 | Solvers | error falls with the expected order; decay, oscillator and crossing times against exact answers | convergence, analytic |
 | Conservation | energy and mass balances of closed systems | physical |
 | Order | reference queue by linear search; one event per element | differential |
+| Lanes | 120 generated arrays: one lane, many, threads, small steps and snapshots give the same digest, trace and notes; same failure at the same instant | differential |
+| Races | lanes on threads under ThreadSanitizer | dynamic |
 | Observation | digest with and without trace, pausing at random instants | metamorphic |
 | Snapshots | rewind and continue; restore into a fresh world | metamorphic |
 | Links | arrivals, losses and retries against formula and count | statistical, invariant |
 | Units | 27 refused programs must name the mistake | negative |
-| Damage | 3,000 mutated scenarios, 3,000 mutated snapshots | fuzz |
+| Damage | 3,000 mutated scenarios, 5,000 mutated snapshots | fuzz |
 | Limits | every bound stops with a message | resource exhaustion |
 | Platforms | stored digests of five scenarios on three toolchains | golden |
 | Review | 52 checks for defects two adversarial reviews found in the engine | regression |

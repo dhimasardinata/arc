@@ -12,11 +12,13 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "../src/crew.hpp"
 #include "arc/engine/describe.hpp"
 
 using namespace arc::engine;
@@ -487,6 +489,231 @@ void test_equivalence(const u64 part, const u64 parts)
     }
 }
 
+// Builds a scenario with an array large enough to be split into lanes, with a
+// random choice of everything that could tie its elements together.
+std::string invent_wide(const u64 seed)
+{
+    u64 draw = 1000U;
+    const auto pick = [&](const u32 n) { return static_cast<u32>(random::fold(seed, ++draw) % n); };
+    const auto often = [&](const u32 percent) { return pick(100U) < percent; };
+    std::ostringstream s;
+    const u32 count = 8U + pick(42U);
+    s << "run 60 s\nrecord every " << 1 + pick(9U) << " s\nsolver " << (often(50U) ? "auto" : "rk45") << " tol 1e-4 step " << 1 + pick(20U) << " s\n";
+    s << "param gain = 2\nparam rest = 3 s\nvar mode = 1\nvar hits = 0\nvar total = 0\n";
+    const u32 chain = often(40U) ? 2U + pick(4U) : 0U;
+    const bool picks = often(8U);
+    s << "part Cell {\n  param tau = (2 + mod(index, 7)) * 1 s\n  param size = uniform(0.5, 2)\n  var u = 1\n  var heard = 0\n  var trips = 0\n  fault dead at " << 3 + pick(9U) << " s + mod(index, 11) * 3 s for 5 s\n";
+    s << "  link bus { rate " << 100 + pick(400U) << " bps; latency " << pick(3U) * 50 << " ms; jitter " << pick(2U) * 300 << " ms; loss " << pick(40U) << " %; queue " << 1 + pick(6U) << "; retry " << pick(3U) << " }\n";
+    s << "  state x = " << pick(3U) << " rate (" << (often(50U) ? "mode * " : "") << "u * size - x";
+    if (chain != 0U) {
+        s << " + (mod(index, " << chain << ") > 0 ? 0.3 * cell[max(index - 1, 0)]." << (often(50U) ? "x" : "u") << " : 0)";
+    }
+    s << ") / tau\n";
+    const bool pair = often(40U);
+    if (pair) {
+        s << "  state y = 1 rate (x - y * abs(y)) / 3 s\n";
+    }
+    const char* const waits[] = {"2 s", "rest", "1 s + 0.37 s * mod(index, 5)", "exponential(2 s)"};
+    s << "  every " << waits[pick(4U)] << (often(30U) ? " phase index * 10 ms" : "") << " {\n    if not dead { u = clamp(gain - x + normal(0, 0.2), -3, 3) } else { u = 0 }\n";
+    if (picks) {
+        s << "    u += 0.01 * cell[mod(index + 3, count(cell))].trips\n";
+    }
+    if (often(70U)) {
+        s << "    send bus 4 B { heard = x }\n";
+    }
+    s << "  }\n  on heard { u += 0.1 * heard }\n  when x > " << 1 + pick(3U) << " { trips += 1; x = x * 0.5";
+    s << (often(40U) ? "; log \"trip\", x" : "") << (often(8U) ? "; hits += 1" : "") << " }\n";
+    if (pair || often(40U)) {
+        s << "  when " << (pair ? "y < 0.3 or " : "") << "dead { trips += 1 }\n";
+    }
+    if (often(10U)) {
+        s << "  every 11 s { total += u }\n";
+    }
+    s << "}\nuse cell[" << count << "] = Cell()\n";
+    if (often(40U)) {
+        s << "part Watch {\n  in level\n  var seen = 0\n  when level > 1.2 { seen += 1 }\n  when level < 0.8 { seen += 0.5 }\n}\nuse watch[" << count << "] = Watch(level = cell[index]." << (often(50U) ? "x" : "u") << ")\n";
+    }
+    if (often(60U)) {
+        s << "every 7.3 s { mode = 2 - mode * 0.5 }\n";
+    }
+    if (often(40U)) {
+        s << "every 5 s { total += sum(cell.u); cell[3].u = 1.5; cell[5].x = cell[4].x }\n";
+    }
+    if (often(10U)) {
+        s << "when mean(cell.x) > 1.1 { hits += 1 }\n";
+    }
+    if (often(10U)) {
+        s << "when sum(cell.trips) > 20 { hits += 1 }\n";
+    }
+    s << "measure top = max(max(cell.x))\nmeasure middle = mean(mean(cell.x))\nmeasure trips = final(sum(cell.trips))\n";
+    return s.str();
+}
+
+// Everything a run lets out, with event numbers replaced by what they refer to.
+struct Seen {
+    u64 hash{};
+    std::vector<u64> rows{};
+    std::vector<std::string> notes{};
+
+    // Names the first difference, or nothing.
+    [[nodiscard]] std::string differs(const Seen& want) const
+    {
+        for (size_t i = 0U; i < std::max(notes.size(), want.notes.size()); ++i) {
+            const std::string a = i < notes.size() ? notes[i] : "nothing";
+            const std::string b = i < want.notes.size() ? want.notes[i] : "nothing";
+            if (a != b) {
+                return "note " + std::to_string(i) + " is " + a + ", want " + b;
+            }
+        }
+        return rows != want.rows ? "rows differ" : hash != want.hash ? "state differs"
+                                                                     : "";
+    }
+};
+
+void test_lanes(const u64 part, const u64 parts)
+{
+    u32 wide = 0U;
+    u32 all = 0U;
+    Pool pool{3U};
+    for (u64 seed = 1U + part; seed <= 120U && failures == 0U; seed += parts) {
+        const std::string source = invent_wide(seed);
+        const auto poke = [](Sim& s) {
+            u32 symbol = 0U;
+            u32 item = 0U;
+            check(s.w->resolve("gain", symbol, item) && s.w->poke(symbol, item, 2.5, nanos(13.125)), "poke a parameter");
+            check(s.w->resolve("cell[6].u", symbol, item) && s.w->poke(symbol, item, 0.7, nanos(17.0)), "poke an element");
+        };
+        const auto look = [&](World& w, const bool rows) {
+            Seen out{.hash = w.hash()};
+            for (const double x : w.rows) {
+                out.rows.push_back(bits(x));
+            }
+            std::map<u32, std::string> runs;
+            for (const auto& n : w.notes) {
+                const std::string where = std::to_string(n.time) + "/" + std::to_string(n.unit) + "/" + std::to_string(n.item);
+                runs.emplace(n.id, where);
+                const auto cause = runs.find(n.cause);
+                out.notes.push_back(where + "/" + std::to_string(static_cast<u32>(n.mark)) + "/" + std::to_string(n.ref) + "/" + std::to_string(bits(n.value)) + " by " + (cause == runs.end() ? "-" : cause->second));
+            }
+            if (!rows) {
+                out.rows.clear();
+                out.notes.clear();
+            }
+            return out;
+        };
+        const auto whole = [&](const Oracle& oracle, const bool threads, const u64 budget, const bool rows) {
+            Sim s(source, seed, oracle, Limits{.notes = 1U << 20U});
+            if (!s.w) {
+                return Seen{};
+            }
+            s.w->chatty = true;
+            s.w->crew = threads ? pool.crew() : Crew{};
+            poke(s);
+            Status status = Status::budget;
+            while (status == Status::budget) {
+                status = s.w->run(nanos(30.0), budget);
+            }
+            check(status == Status::ok, "wide scenario runs: " + text(s.w->why) + "\n" + source);
+            if (oracle.lanes == 200U) {
+                ++all;
+                wide += s.w->side_count != 0U ? 1U : 0U;
+            }
+            return look(*s.w, rows);
+        };
+        const Seen want = whole({.lanes = 1U}, false, ~u64{0U}, true);
+        const std::string tag = " (wide scenario " + std::to_string(seed) + ")\n" + source;
+        const auto same = [&](const Seen& got, const std::string& what) {
+            const std::string how = got.differs(want);
+            check(how.empty(), what + ": " + how + tag);
+        };
+        same(whole({.lanes = 200U}, false, ~u64{0U}, true), "many lanes change nothing");
+        same(whole({.lanes = 3U}, true, ~u64{0U}, true), "threads change nothing");
+        same(whole({}, false, 7U, true), "lanes in small steps change nothing");
+        check(whole({.split = true, .lanes = 9U}, false, ~u64{0U}, false).hash == want.hash, "per-element events agree" + tag);
+        Sim s(source, seed, {.lanes = 40U});
+        s.w->crew = pool.crew();
+        poke(s);
+        Sim easy(source, seed, {.lanes = 40U});
+        poke(easy);
+        while (easy.w->stroll(nanos(30.0), 50U) == Status::budget) {
+        }
+        check(easy.w->hash() == want.hash, "strolling changes nothing" + tag);
+        u64 draw = 0U;
+        double now = 0.0;
+        Vec<u8> image{};
+        while (now < 30.0) {
+            now = std::min(30.0, now + 15.0 * random::unit(seed, 99U, ++draw));
+            s.w->save(image);
+            s.run(std::min(30.0, now + 11.0));
+            check(s.w->restore(image.ptr, image.len), "snapshot restores" + tag);
+            static_cast<void>(s.get("cell[7].x"));
+            s.run(now);
+        }
+        check(s.w->hash() == want.hash, "interrupted, rewound and inspected lanes agree" + tag);
+    }
+    check(all < 10U || wide * 4U > all, "many of these scenarios fall apart into lanes: " + std::to_string(wide) + " of " + std::to_string(all));
+}
+
+// What happens in a lane when things go wrong.
+void test_apart()
+{
+    Pool pool{3U};
+    // Elements fail at different instants: the earliest decides, whoever ran first.
+    for (u32 first = 0U; first < 40U; first += 13U) {
+        const std::string source = "run 100 s\npart A {\n  var x = 1\n  every 1 s + index * 1 ms { x += 1; log \"step\", x; if mod(index + " + std::to_string(40U - first) +
+            ", 40) < 2 and time > 30 s { x = x / (x - x) } }\n}\nuse a[40] = A()\n";
+        const auto end = [&](const Oracle& oracle, const bool threads) {
+            Sim s(source, 1U, oracle, Limits{.notes = 1U << 20U});
+            s.w->chatty = true;
+            s.w->crew = threads ? pool.crew() : Crew{};
+            check((oracle.lanes != 1U) == (s.w->side_count != 0U), "independent parts get lanes");
+            check(s.w->run(nanos(100.0)) == Status::failed && s.w->run(nanos(100.0)) == Status::failed, "a failing element fails the run");
+            std::string out = text(s.w->why) + " at " + std::to_string(s.w->core.now) + " notes " + std::to_string(s.w->notes.len);
+            for (const auto& n : s.w->notes) {
+                out += " " + std::to_string(n.time) + "/" + std::to_string(n.item) + "/" + std::to_string(static_cast<u32>(n.mark));
+            }
+            return out;
+        };
+        const std::string want = end({.lanes = 1U}, false);
+        check(end({.lanes = 40U}, false) == want, "the same failure in lanes: " + end({.lanes = 40U}, false).substr(0U, 200U) + ", want " + want.substr(0U, 200U));
+        check(end({.lanes = 7U}, true) == want, "the same failure on threads");
+    }
+    // Limits hold for the world, not per lane.
+    const std::string busy = "run 1e6 s\npart A {\n  var x = 1\n  every 1 ms + index * 1 us { x += 1 }\n}\nuse a[64] = A()\n";
+    for (const bool threads : {false, true}) {
+        Sim s(busy, 1U, {.lanes = 64U}, Limits{.events = 3000000U});
+        s.w->crew = threads ? pool.crew() : Crew{};
+        check(s.w->run(nanos(1e6)) == Status::failed && text(s.w->why).starts_with("the event limit was reached at 4"), "the event limit holds: " + text(s.w->why));
+        check(s.w->core.events > 3000000U && s.w->core.events < 3000000U + (64U << 15U), "lanes stop near the limit: " + std::to_string(s.w->core.events));
+    }
+    // Snapshots of many lanes: a forged one is refused, or runs within bounds.
+    Sim s("run 1000 s\nvar all = 0\npart A {\n  var u = 1\n  var got = 0\n  link bus { rate 9 bps; latency 50 ms; queue 4 }\n  state x = 1 rate (u - x) / 3 s\n  every 1 s + index * 7 ms { u = 1.5 - x; send bus 2 B { got = x } }\n"
+          "  on got { u += got / 100 }\n  when x > 1.1 { x = 0.9 }\n}\nuse a[24] = A()\nevery 5 s { all = sum(a.x) }\n",
+          1U,
+          {.lanes = 24U});
+    check(s.w->side_count > 8U, "the snapshot scenario has lanes");
+    s.run(20.3);
+    Vec<u8> image{};
+    s.w->save(image);
+    u32 accepted = 0U;
+    for (u32 round = 0U; round < 2000U; ++round) {
+        Vec<u8> bad{};
+        bad.assign(image);
+        const u32 at = 24U + static_cast<u32>(random::fold(round, 1U) % (bad.len - 24U));
+        bad[at] = static_cast<u8>(random::fold(round, 2U));
+        const u64 sum = World::digest(bad.ptr + 24U, bad.len - 24U);
+        copy(bad.ptr + 16U, &sum, 8U);
+        World w{s.p, 1U, Limits{.queue = 100000U, .work = 20000U}, {.lanes = 24U}};
+        if (w.restore(bad.ptr, bad.len)) {
+            ++accepted;
+            w.run(nanos(24.0), round % 2U == 0U ? 200U : ~u64{0U});
+        }
+    }
+    check(accepted > 50U && accepted < 2000U, "forged lanes meet the range checks: " + std::to_string(accepted));
+    World one{s.p, 1U, {}, {.lanes = 1U}};
+    check(!one.restore(image.ptr, image.len), "a snapshot for another number of lanes is refused");
+}
+
 // Each element of an array must equal a world that holds it alone.
 void test_sparse()
 {
@@ -842,6 +1069,8 @@ int main(int argc, char** argv)
         {"queue", test_queue},
         {"sparse", test_sparse},
         {"equivalence", [&] { test_equivalence(part, parts); }},
+        {"lanes", [&] { test_lanes(part, parts); }},
+        {"apart", test_apart},
         {"golden", [&] { test_golden(root); }},
         {"errors", test_errors},
         {"damage", [&] { test_damage(root); }},

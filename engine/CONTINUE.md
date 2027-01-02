@@ -23,7 +23,10 @@ No ESP-IDF, no hardware, no network.
   `tools/engine-digests.py` only for intended changes of meaning.
 - Every shortcut keeps its slow path behind `Oracle`, and a test compares them.
 - No standard library and no `libm` in `engine/include/arc/engine`.
-- A new snapshot field goes into `sections()`, with its count.
+- A new snapshot field goes into `fixed()`, with its count.
+- A side lane touches only what `Split` gives it. Builds with `ARC_ENGINE_CHECKED`
+  (the sanitizer builds) panic otherwise. New kinds of reads or writes in the
+  bytecode must be known to `lanes.hpp`.
 - Never state a speed without a run of `tools/engine-bench.py`.
 
 ## Next

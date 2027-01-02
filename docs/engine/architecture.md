@@ -32,6 +32,14 @@ disturbs.
 **Cohorts.** When all elements of an array have the same timer, they share one
 queue entry and run as a loop.
 
+**Lanes.** When the elements of an array do not affect each other, the world is
+split into up to 257 lanes, each with its own small queue. Between two events of
+the main lane, each side lane runs its whole stretch of time at once. That keeps
+its numbers in the processor's cache, and lets lanes run on several cores. What
+lanes may do is settled at compile time in `lanes.hpp`; anything that touches two
+groups, or that the top level watches, stays in the main lane. Threads come from
+the host (`engine/src/crew.hpp`); the engine itself has none.
+
 **Oracles.** Each of these shortcuts can be switched off (`Oracle` in
 `world.hpp`). Tests require the slow path to give the same digest.
 
@@ -42,7 +50,8 @@ queue entry and run as a loop.
 | a unit | the table in `unit.hpp` |
 | a function | `Op` and `apply` in `program.hpp`, the table in `compile.hpp` |
 | a statement | `statement()` in `syntax.hpp`, `body()` in `compile.hpp` |
-| a snapshot field | `sections()` in `world.hpp` and its counts |
+| a snapshot field | `fixed()` in `world.hpp` and its count |
+| an instruction that reads or writes state | `exec()`, and `Splitter` in `lanes.hpp` |
 | a library part | `lab/library.js`; the browser test runs each |
 | a scenario | `scenarios/`, `engine/tests/golden.txt`, `tools/engine-lab.py` |
 

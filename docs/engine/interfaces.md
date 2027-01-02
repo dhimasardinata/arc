@@ -86,8 +86,11 @@ lab.set("fan.jammed", 1)
 print(lab.run().measures(), lab.held())
 ```
 
+`Lab(source, threads=0)` uses every core for large arrays of independent parts.
+
 ## C
 
 `engine/src/abi.cpp` exports `arc_open`, `arc_run`, `arc_save` and the rest, for
 shared libraries and WebAssembly alike. Each function is described there. A
-session belongs to one thread at a time.
+session belongs to one thread at a time. `arc_threads` lets a run use more cores
+inside; `arc_run` with a budget returns after *about* that many events.
