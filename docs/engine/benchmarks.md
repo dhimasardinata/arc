@@ -173,8 +173,8 @@ counting loop slowed each other down as well. Here they do not.
 ## Tried and not kept
 
 - Radix and calendar queues: see [Decisions](./decisions), no. 4 and 10.
-- 1,024 lanes instead of 256: 12 % faster at a million timers, but every main event
-  would look at four times as many lanes.
+- Asking for the memory of the next events ahead of time: timers 10–15 % slower,
+  rings the same.
 - Merging lanes event by event whenever fewer events than lanes are due: slower from
   about 60 events per window, so it is used below 16.
 - Bisecting crossings to 1 ns at once: replaced, no. 5.

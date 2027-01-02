@@ -1985,6 +1985,9 @@ struct Compiler {
         }
         // Who must be told when a stored value changes?
         p.watch_at.resize(p.slots + 1U, 0U);
+        if (real_count == 0U && p.guard_count == 0U) {
+            return;
+        }
         Vec<u32> latest{};
         for (u32 pass = 0U; pass < 2U && !bad(); ++pass) {
             latest.clear();

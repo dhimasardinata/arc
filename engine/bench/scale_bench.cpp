@@ -41,7 +41,7 @@ struct Sim {
     double compiling{};
     double starting{};
 
-    explicit Sim(const std::string& source, const Oracle& oracle = {})
+    explicit Sim(const std::string& source, const Oracle& oracle = {}, const Crew& crew = {})
     {
         auto begin = Clock::now();
         if (!compile(*p, Str{source.data(), static_cast<u32>(source.size())})) {
@@ -50,7 +50,7 @@ struct Sim {
         }
         compiling = since(begin);
         begin = Clock::now();
-        w = std::make_unique<World>(*p, 1U, Limits{}, oracle);
+        w = std::make_unique<World>(*p, 1U, Limits{}, oracle, crew);
         w->recording = false;
         w->noting = false;
         starting = since(begin);
@@ -132,9 +132,8 @@ std::string hub(const u32 n)
 void scale(const char* name, std::string (*make)(u32), const u32 n, const Oracle& oracle = {}, const u32 threads = 1U)
 {
     const std::string tag = std::string(name) + "/" + std::to_string(n) + (threads == 1U ? "" : "/" + std::to_string(threads) + " threads");
-    Sim s(make(n), oracle);
     Pool pool(threads);
-    s.w->crew = pool.crew();
+    Sim s(make(n), oracle, pool.crew());
     // Warm up one period, then grow the span until it takes long enough to time.
     double now = 2.0;
     s.run(now);

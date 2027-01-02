@@ -33,12 +33,18 @@ disturbs.
 queue entry and run as a loop.
 
 **Lanes.** When the elements of an array do not affect each other, the world is
-split into up to 257 lanes, each with its own small queue. Between two events of
+split into lanes, each with its own small queue. Between two events of
 the main lane, each side lane runs its whole stretch of time at once. That keeps
 its numbers in the processor's cache, and lets lanes run on several cores. What
 lanes may do is settled at compile time in `lanes.hpp`; anything that touches two
 groups, or that the top level watches, stays in the main lane. Threads come from
-the host (`engine/src/crew.hpp`); the engine itself has none.
+the host (`engine/src/crew.hpp`); the engine itself has none. A world has up to 256
+side lanes, and above half a million elements one for about every 2,000, so that what
+a lane touches in a row fits into a core's cache.
+
+**Starting and snapshots.** Initial values, first events, saving, restoring and their
+checksum are shared between threads as well. If anything fails at the start, one
+thread does it again in order, so the error is always the same.
 
 **Messages between lanes.** Elements may send to each other, and to the top level,
 over links of their own. A message sent now arrives no sooner than the shortest

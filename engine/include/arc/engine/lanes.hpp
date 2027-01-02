@@ -21,7 +21,12 @@
 
 namespace arc::engine {
 
-inline constexpr u32 lane_most = 256U;
+inline constexpr u32 lane_most = 8192U;
+// Most lanes of a world that fits into caches. Larger worlds get more, so that
+// what one lane touches in a row still does. Just below a power of two, as queues
+// double their storage.
+inline constexpr u32 lane_usual = 256U;
+inline constexpr u32 lane_full = 2000U;
 // Fewest elements worth a lane: each lane costs a queue entry per cohort and a
 // look per window, which physics outweighs much sooner than plain handlers.
 inline constexpr u32 lane_atoms = 64U;
@@ -38,9 +43,12 @@ struct Hop {
     bool even{};   // and both are the same for every element
 };
 
+inline constexpr u32 mail_groups = 64U;
+
 struct Split {
     Vec<Hop> hops{};       // none: lanes exchange nothing
     u32 zero{};            // the lane that counts messages sent by number 0
+    u32 shift{};           // neighbouring lanes get their mail from one job: lane >> shift
     bool clash{};          // messages between lanes would need an order that lanes cannot keep
     u32 lanes{1U};         // with the main lane, which is number 0
     Vec<u32> atom_at{};    // block -> its first atom
@@ -84,13 +92,15 @@ struct Splitter {
     Vec<u32> island_atom{};
     Vec<u8> island_main{};
     Vec<u32> guard_atom{};
-    Vec<u8> known{};  // per routine: whether it may run for any element
-    Vec<u8> feels{};  // per slot of a layout: answer of felt()
+    Vec<u8> known{};    // per routine: whether it may run for any element
+    Vec<u8> watched{};  // per slot of a layout: some element has a reader for it
+    Vec<u8> feels{};    // per slot of a layout: answer of felt()
     Vec<u8> tied{};
     Vec<u8> open{};  // per slot of a layout: read by what runs on side lanes
     Vec<u32> guard_task{};
     Vec<u8> deaf{};  // per task: as a handler of messages it needs the main lane
     bool plain{};    // no messages between lanes
+    u32 cap{lane_most};
     bool sends_side{};
     bool sends_many{};     // the main lane sends for elements of an array
     u32 steps{1U << 24U};  // bounds the walk in sees()
@@ -175,7 +185,7 @@ struct Splitter {
     {
         u8& answer = feels[shape_at[block] + off];
         if (answer == 0U) {
-            answer = reaches(block, off) ? 2U : 1U;
+            answer = watched[shape_at[block] + off] != 0U && reaches(block, off) ? 2U : 1U;
         }
         return answer == 2U;
     }
@@ -201,6 +211,9 @@ struct Splitter {
             return;
         }
         tied[shape_at[block] + off] = 1U;
+        if (watched[shape_at[block] + off] == 0U) {
+            return;
+        }
         const Block& b = p.blocks[block];
         for (u32 item = 0U; item < b.count; ++item) {
             const u32 slot = b.base + item * b.stride + off;
@@ -502,12 +515,21 @@ struct Splitter {
             shape_at.push(shape);
             shape += block.stride;
         }
-        u32 want = wish != 0U ? least(wish, lane_most) : least(lane_most, (atoms - 1U) / (p.islands() * 2U >= atoms ? lane_islands : lane_atoms));
+        u32 want = wish != 0U ? least(wish, lane_most) : least(least(cap, most(lane_usual, least(atoms / lane_full, (1U << 24U) / p.blocks.len))), (atoms - 1U) / (p.islands() * 2U >= atoms ? lane_islands : lane_atoms));
         if (want < 2U || atoms < 3U) {
             return false;
         }
         hot.resize(shape, u8{0U});
         feels.resize(shape, u8{0U});
+        watched.resize(shape, u8{0U});
+        for (u32 b = 0U; b < p.blocks.len && !p.watchers.empty(); ++b) {
+            const Block& block = p.blocks[b];
+            for (u32 slot = block.base, item = 0U; item < block.count; ++item) {
+                for (u32 off = 0U; off < block.stride; ++off, ++slot) {
+                    watched[shape_at[b] + off] |= p.watch_at[slot] != p.watch_at[slot + 1U] ? 1U : 0U;
+                }
+            }
+        }
         tied.resize(shape, u8{0U});
         known.resize(p.routines.len, u8{0U});
         up.resize(atoms);
@@ -645,6 +667,9 @@ struct Splitter {
         }
         out.lanes = lane + 1U;
         out.zero = out.atom_lane[out.zero];
+        while ((lane - 1U) >> out.shift >= mail_groups) {
+            ++out.shift;
+        }
         if (out.lanes < 3U) {
             return false;
         }
@@ -767,12 +792,8 @@ struct Splitter {
         out.loose.resize(p.links.len, u8{0U});
         for (u32 i = 0U; i < p.links.len; ++i) {
             const LinkPlan& link = p.links[i];
-            bool free = link.block != 0U && open[shape_at[link.block] + link.off + stat_arrived] == 0U;
-            for (u32 item = 0U; free && item < p.blocks[link.block].count; ++item) {
-                const u32 slot = p.blocks[link.block].base + item * p.blocks[link.block].stride + link.off + stat_arrived;
-                free = p.watch_at[slot] == p.watch_at[slot + 1U];
-            }
-            out.loose[i] = free ? 1U : 0U;
+            const u32 at = shape_at[link.block] + link.off + stat_arrived;
+            out.loose[i] = link.block != 0U && open[at] == 0U && watched[at] == 0U ? 1U : 0U;
         }
         out.calm_slot.resize(p.blocks[0].stride, u8{1U});
         out.calm_task.resize(p.tasks.len, u8{0U});

@@ -12,7 +12,7 @@ CXX="${CXX:-g++}"
 JOBS="${ARC_JOBS:-$(nproc 2>/dev/null || echo 2)}"
 FLAGS=(-std=gnu++23 -ffp-contract=off -Wall -Wextra -Werror -Iengine/include)
 STUBS=(-Itests/host/stubs -Icomponents/arc/include)
-GROUPS_ALL=(math random units analytic convergence links order queue sparse apart golden errors damage override cause regress report)
+GROUPS_ALL=(math random units analytic convergence links order queue sparse apart vast golden errors damage override cause regress report)
 SCENARIOS=(scenarios/*.arc)
 
 usage() {
@@ -117,13 +117,15 @@ $CXX ${FLAGS[*]} ${san[*]} engine/tests/lab_test.cpp engine/src/host_rt.cpp -o $
 $CXX ${FLAGS[*]} -O1 -g -fsanitize=thread -DARC_ENGINE_CHECKED engine/tests/engine_test.cpp engine/src/host_rt.cpp -pthread -o $OUT/engine_test_race
 TEXT
     {
+        # The longest first, so that none of them ends up running alone.
+        for i in 0 1 2 3 4 5 24 25 26 27 28 29; do
+            echo "$OUT/engine_test_race . lanes $i 48"
+            echo "$OUT/engine_test_race . mail $i 48"
+        done
+        echo "$OUT/engine_test_race . vast"
+        echo "$OUT/engine_test_race . apart"
         shards "$OUT/engine_test_san" 12
         echo "$OUT/lab_test_san"
-        echo "$OUT/engine_test_race . apart"
-        for ((i = 0; i < 6; ++i)); do
-            echo "$OUT/engine_test_race . lanes $i 24"
-            echo "$OUT/engine_test_race . mail $i 24"
-        done
     } | parallel
     echo "arc engine sanitizers: OK"
 }

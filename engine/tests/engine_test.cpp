@@ -735,6 +735,56 @@ void test_lanes(const u64 part, const u64 parts, std::string (*make)(u64))
     check(all < 10U || wide * 4U > all, "many of these scenarios fall apart into lanes: " + std::to_string(wide) + " of " + std::to_string(all));
 }
 
+// Large worlds start, save and restore on threads. That must not show.
+void test_vast()
+{
+    Pool pool{4U};
+    const std::string head = "run 100 s\nvar news = 0\nvar all = 0\non news { all += news }\npart A {\n  param wait = uniform(1, 2) * 1 s\n  param shift = index * 1 us\n  var x = ";
+    const std::string tail = "\n  var got = 0\n  state s = x / 20000 rate (1 - s) / wait\n  link l { latency 300 ms; loss 5 % }\n  every wait phase shift - 0 s { x = mod(x * 1.1 + uniform(0, 1), 100); send l 2 B { a[mod(index * 7 + 3, 20000)].got = x } }\n"
+                             "  on got { s = s / 2; if got > 90 { send l { news = got } } }\n  when s > 0.9 { x += 1 }\n}\nuse a[20000] = A()\n";
+    const char* const starts[] = {"index", "index / (index - 15000)", "uniform(0, 5) + index", "index"};
+    for (u32 kind = 0U; kind < 4U; ++kind) {
+        std::string source = head + starts[kind] + tail;
+        if (kind == 3U) {
+            source.replace(source.find("shift - 0 s"), 11U, "(12345.5 - index) * 1 us");  // late elements start in the past
+        }
+        Program p{};
+        check(compile(p, Str{source.data(), static_cast<u32>(source.size())}), "the vast scenario compiles: " + text(p.syntax.fault.text));
+        World one{p, 5U, {}, {.lanes = 1U}};
+        World calm{p, 5U, {}, {.lanes = 3000U}};
+        World wide{p, 5U, {}, {.lanes = 3000U}, pool.crew()};
+        check(one.core.failed == (kind % 2U), "odd ones fail at the start");
+        check(text(one.why) == text(wide.why) && text(one.why) == text(calm.why), "the same failure: " + text(one.why) + " / " + text(calm.why) + " / " + text(wide.why));
+        check(one.hash() == calm.hash() && one.hash() == wide.hash(), "threads start the same world");
+        if (one.core.failed != 0U) {
+            continue;
+        }
+        check(wide.side_count > 2000U, "thousands of lanes");
+        for (World* w : {&one, &calm, &wide}) {
+            w->noting = false;
+            w->recording = false;
+            check(w->run(nanos(2.5)) == Status::ok, "the vast scenario runs: " + text(w->why));
+        }
+        check(one.hash() == calm.hash() && one.hash() == wide.hash(), "and it runs the same");
+        Vec<u8> first{};
+        Vec<u8> second{};
+        calm.save(first);
+        calm.crew = pool.crew();
+        calm.save(second);
+        check(first.len > World::large && first.len == second.len && std::memcmp(first.ptr, second.ptr, first.len) == 0, "threads save the same bytes");
+        check(World::digest(first.ptr, first.len) == wide.seal(first.ptr, first.len), "and sum them the same");
+        const u64 then = one.hash();
+        check(wide.run(nanos(3.0)) == Status::ok && wide.hash() != then && wide.restore(first.ptr, first.len) && wide.hash() == then, "threads restore the same world");
+        for (u32 round = 0U; round < 24U; ++round) {
+            const u32 at = 32U + static_cast<u32>(random::fold(round, 7U) % (second.len - 32U));
+            second[at] ^= 0x80U;
+            check(!wide.restore(second.ptr, second.len) && wide.hash() == then, "a damaged image is refused and changes nothing");
+            second[at] ^= 0x80U;
+        }
+        check(one.run(nanos(3.0)) == Status::ok && wide.run(nanos(3.0)) == Status::ok && one.hash() == wide.hash(), "and it goes on the same");
+    }
+}
+
 // What happens in a lane when things go wrong.
 void test_apart()
 {
@@ -1175,6 +1225,7 @@ int main(int argc, char** argv)
         {"sparse", test_sparse},
         {"equivalence", [&] { test_equivalence(part, parts); }},
         {"lanes", [&] { test_lanes(part, parts, invent_wide); }},
+        {"vast", test_vast},
         {"mail", [&] { test_lanes(part, parts, invent_mail); }},
         {"apart", test_apart},
         {"golden", [&] { test_golden(root); }},

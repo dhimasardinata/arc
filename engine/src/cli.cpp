@@ -424,11 +424,16 @@ int run(const Args& a, const std::string& source, const std::string* want = null
     if (a.max_work > 0.0) {
         limits.work = static_cast<u64>(a.max_work);
     }
-    World w{*p, seed, limits};
+    const u32 width = a.jobs != 0U ? a.jobs : std::max(1U, std::thread::hardware_concurrency());
+    // Large worlds start on all threads; small ones may turn out not to need any.
+    const bool large = p->slots >= 1U << 17U;
+    std::unique_ptr<Pool> pool = large ? std::make_unique<Pool>(width) : nullptr;
+    World w{*p, seed, limits, {}, large ? pool->crew() : Crew{}};
     w.recording = !a.csv.empty();
-    Pool pool(w.side_count == 0U ? 1U : a.jobs != 0U ? a.jobs
-                                                     : std::max(1U, std::thread::hardware_concurrency()));
-    w.crew = pool.crew();
+    if (w.side_count != 0U && !large) {
+        pool = std::make_unique<Pool>(width);
+        w.crew = pool->crew();
+    }
     w.noting = a.notes;
     if (!book(w, a.pokes, why)) {
         std::cerr << why;
