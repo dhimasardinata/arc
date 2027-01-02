@@ -355,21 +355,27 @@ struct Program {
     u32 draws{};
     Vec<Cluster> clusters{};
     Vec<u32> state_off{};
-    Vec<u32> home{};       // slot -> island, for states
+    Vec<u32> home{};       // slot -> island, for states; empty if there are none
     Vec<u32> member_at{};  // island -> members (CSR)
     Vec<Member> members{};
-    Vec<u32> watch_at{};  // slot -> readers (CSR); high bit marks a guard
+    Vec<u32> watch_at{};  // slot -> readers (CSR), empty if there are none; high bit marks a guard
     Vec<u32> watchers{};
     Vec<u32> guard_home{};  // guard -> island, or none when discrete
     Vec<u32> island_guard_at{};
     Vec<u32> island_guards{};
-    u32 widest{};  // most states in one island
+    bool shortcut{};  // `islands()` needed no general partition
+    u32 widest{};     // most states in one island
     u32 regs{};
     u64 hash{};
 
     [[nodiscard]] u32 islands() const noexcept
     {
         return member_at.len == 0U ? 0U : member_at.len - 1U;
+    }
+    // The island that holds a slot's state, or none.
+    [[nodiscard]] u32 island(const u32 slot) const noexcept
+    {
+        return home.len == 0U ? none : home[slot];
     }
     [[nodiscard]] const Node& node(const u32 at) const noexcept
     {

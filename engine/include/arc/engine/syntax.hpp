@@ -19,6 +19,7 @@ struct Limits {
     u32 notes{1U << 14U};   // undrained event notes
     u64 events{~u64{0U}};   // handler runs in a world's lifetime
     u64 work{~u64{0U}};     // instructions in a world's lifetime
+    bool plain{};           // no shortcuts while compiling; for tests
 };
 
 struct Fault {

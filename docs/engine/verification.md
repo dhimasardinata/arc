@@ -22,7 +22,8 @@ runs all of them on pull requests and on pushes to `main` that touch the engine.
 | Order | reference queue by linear search; one event per element | differential |
 | Lanes | 120 generated arrays: one lane, many, threads, small steps and snapshots give the same digest, trace and notes; same failure at the same instant | differential |
 | Messages between lanes | 120 generated networks with equal arrival times, loss, retry, jitter, changing delays, reports to the top level; compared in the same way | differential |
-| Large worlds | 20,000 elements in over 2,000 lanes: start, failure at the start, save, restore and damaged images with and without threads | differential |
+| Large worlds | 20,000 elements in over 2,000 lanes: start, failure at the start, limits, save, restore, damaged and forged images with and without threads | differential |
+| Who reads what | the compiler's short way against the general one, on over 1,000 generated scenarios | differential |
 | Races | lanes on threads under ThreadSanitizer | dynamic |
 | Observation | digest with and without trace, pausing at random instants | metamorphic |
 | Snapshots | rewind and continue; restore into a fresh world | metamorphic |

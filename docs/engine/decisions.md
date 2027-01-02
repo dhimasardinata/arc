@@ -91,3 +91,14 @@ how many events fit into one delay, and keeps one queue below about 128, where l
 were slower in measurements. *Cost:* about 800 lines; up to about 15 % slower on one
 thread just above that limit; one radio channel shared by all elements still means one
 core. *Would change it:* large worlds whose links have hardly any delay.
+
+## 12. More lanes for larger worlds, not larger lanes
+
+A fixed number of lanes let each one outgrow the cache at ten million elements. Now a
+lane holds about 2,000 elements, and neighbouring lanes share one delivery of messages,
+so that swapping them does not cost more with more lanes. Initial values, first events
+and snapshots are computed in pieces that do not depend on the number of threads. If a
+piece fails, one thread does the whole step again in order, which keeps the error the
+same. *Cost:* snapshots from before this change no longer load; a start that fails takes
+longer. *Would change it:* worlds too large for 32-bit sizes, which stop at 134 million
+stored values and 4 GB per snapshot today.

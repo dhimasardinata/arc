@@ -12,7 +12,7 @@ CXX="${CXX:-g++}"
 JOBS="${ARC_JOBS:-$(nproc 2>/dev/null || echo 2)}"
 FLAGS=(-std=gnu++23 -ffp-contract=off -Wall -Wextra -Werror -Iengine/include)
 STUBS=(-Itests/host/stubs -Icomponents/arc/include)
-GROUPS_ALL=(math random units analytic convergence links order queue sparse apart vast golden errors damage override cause regress report)
+GROUPS_ALL=(math random units analytic convergence links order queue sparse apart tables vast golden errors damage override cause regress report)
 SCENARIOS=(scenarios/*.arc)
 
 usage() {

@@ -1867,6 +1867,124 @@ struct Compiler {
         }
     }
 
+    // The common case: no element's continuous values depend on those of
+    // another, and no condition watches them. Then every cluster instance is an
+    // island, and all tables can be written in order. False if it is not so.
+    [[nodiscard]] bool apart() noexcept
+    {
+        if (p.guard_count != 0U) {
+            return false;
+        }
+        Vec<u32> shape_at{};
+        u32 shape = 0U;
+        for (const auto& block : p.blocks) {
+            shape_at.push(shape);
+            shape += block.stride;
+        }
+        Vec<u32> holder{};  // place in a layout -> cluster that has it as a state
+        holder.resize(shape, none);
+        u64 total = 0U;
+        u64 walked = 0U;
+        for (u32 c = 0U; c < p.clusters.len; ++c) {
+            const Cluster& cluster = p.clusters[c];
+            total += p.blocks[cluster.block].count;
+            walked += u64{3U} * p.routines[cluster.routine].deps * p.blocks[cluster.block].count;
+            for (u32 k = 0U; k < cluster.count; ++k) {
+                holder[shape_at[cluster.block] + p.state_off[cluster.first + k]] = c;
+            }
+        }
+        if (edges + walked > s.limits.edges) {
+            return false;  // the long way finds out where it stops
+        }
+        // Which clusters read a place, each once and in order.
+        Vec<u32> reads_at{};
+        Vec<u32> readers{};
+        reads_at.resize(shape + 1U, 0U);
+        Vec<u32> latest{};
+        Vec<u32> next{};
+        for (u32 pass = 0U; pass < 2U; ++pass) {
+            latest.clear();
+            latest.resize(shape, none);
+            for (u32 c = 0U; c < p.clusters.len; ++c) {
+                const Cluster& cluster = p.clusters[c];
+                const Routine& r = p.routines[cluster.routine];
+                for (u32 i = 0U; i < r.deps; ++i) {
+                    const Dep& dep = p.deps[r.dep + i];
+                    if (dep.need == Need::time) {
+                        continue;
+                    }
+                    const bool own = dep.need == Need::item && dep.block == cluster.block;
+                    const bool top = dep.need == Need::slot && dep.off < p.blocks[0].stride;
+                    if (!own && !top) {
+                        return false;
+                    }
+                    const u32 place = (own ? shape_at[cluster.block] : 0U) + dep.off;
+                    if (holder[place] != none) {
+                        if (holder[place] != c) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (latest[place] == c) {
+                        continue;
+                    }
+                    latest[place] = c;
+                    if (pass == 0U) {
+                        ++reads_at[place + 1U];
+                    } else {
+                        readers[next[place]++] = c;
+                    }
+                }
+            }
+            if (pass == 0U) {
+                for (u32 i = 0U; i < shape; ++i) {
+                    reads_at[i + 1U] += reads_at[i];
+                }
+                next.assign(reads_at);
+                readers.resize(reads_at.back());
+            }
+        }
+        edges += walked;
+        const u32 count = static_cast<u32>(total);
+        p.members.reserve(count);
+        p.member_at.reserve(count + 1U);
+        for (u32 c = 0U; c < p.clusters.len; ++c) {
+            Cluster& cluster = p.clusters[c];
+            cluster.base = p.members.len;
+            p.widest = most(p.widest, cluster.count);
+            for (u32 item = 0U; item < p.blocks[cluster.block].count; ++item) {
+                p.member_at.push(p.members.len);
+                const u32 at = p.members.push(Member{.cluster = c, .item = item});
+                for (u32 k = 0U; k < cluster.count; ++k) {
+                    p.home[slot_of(cluster.block, item, p.state_off[cluster.first + k])] = at;
+                }
+            }
+        }
+        p.member_at.push(count);
+        p.island_guard_at.resize(count + 1U, 0U);
+        p.watch_at.reserve(p.slots + 1U);
+        p.watch_at.push(0U);
+        for (u32 b = 0U; b < p.blocks.len; ++b) {
+            const Block& block = p.blocks[b];
+            for (u32 item = 0U; item < block.count; ++item) {
+                for (u32 off = 0U; off < block.stride; ++off) {
+                    for (u32 i = reads_at[shape_at[b] + off]; i < reads_at[shape_at[b] + off + 1U]; ++i) {
+                        const Cluster& cluster = p.clusters[readers[i]];
+                        if (cluster.block == b) {
+                            p.watchers.push(cluster.base + item);
+                            continue;
+                        }
+                        for (u32 k = 0U; k < p.blocks[cluster.block].count; ++k) {
+                            p.watchers.push(cluster.base + k);
+                        }
+                    }
+                    p.watch_at.push(p.watchers.len);
+                }
+            }
+        }
+        return true;
+    }
+
     void islands() noexcept
     {
         u64 total = 0U;
@@ -1883,7 +2001,17 @@ struct Compiler {
             link.first = p.link_count;
             p.link_count += p.blocks[link.block].count;
         }
+        if (p.clusters.empty() && p.guard_count == 0U && !s.limits.plain) {
+            p.member_at.push(0U);
+            p.island_guard_at.push(0U);
+            p.shortcut = true;
+            return;
+        }
         p.home.resize(p.slots, none);
+        if (!s.limits.plain && apart()) {
+            p.shortcut = true;
+            return;
+        }
         Vec<u32> up{};
         Vec<Member> owner{};
         for (u32 c = 0U; c < p.clusters.len; ++c) {
@@ -1985,9 +2113,6 @@ struct Compiler {
         }
         // Who must be told when a stored value changes?
         p.watch_at.resize(p.slots + 1U, 0U);
-        if (real_count == 0U && p.guard_count == 0U) {
-            return;
-        }
         Vec<u32> latest{};
         for (u32 pass = 0U; pass < 2U && !bad(); ++pass) {
             latest.clear();

@@ -735,6 +735,112 @@ void test_lanes(const u64 part, const u64 parts, std::string (*make)(u64))
     check(all < 10U || wide * 4U > all, "many of these scenarios fall apart into lanes: " + std::to_string(wide) + " of " + std::to_string(all));
 }
 
+// The compiler has a short way to the tables that say who reads what. It must
+// lead to the same place as the long one.
+void same_tables(const std::string& source, const std::string& name, u32& quick)
+{
+    Program one{};
+    Program two{};
+    two.syntax.limits.plain = true;
+    const Str text_of{source.data(), static_cast<u32>(source.size())};
+    const bool good = compile(one, text_of);
+    check(compile(two, text_of) == good && text(one.syntax.fault.text) == text(two.syntax.fault.text), name + ": the same verdict");
+    if (!good) {
+        return;
+    }
+    check(!two.shortcut, name + ": the long way");
+    const auto same = [](const Vec<u32>& a, const Vec<u32>& b) { return a.len == b.len && std::equal(a.begin(), a.end(), b.begin()); };
+    bool tables = one.hash == two.hash && one.widest == two.widest && one.slots == two.slots && one.draws == two.draws && one.islands() == two.islands() && one.members.len == two.members.len && one.clusters.len == two.clusters.len;
+    tables = tables && same(one.member_at, two.member_at) && same(one.watchers, two.watchers) && same(one.guard_home, two.guard_home) && same(one.island_guard_at, two.island_guard_at) && same(one.island_guards, two.island_guards);
+    for (u32 i = 0U; tables && i < one.members.len; ++i) {
+        tables = one.members[i].cluster == two.members[i].cluster && one.members[i].item == two.members[i].item;
+    }
+    for (u32 i = 0U; tables && i < one.clusters.len; ++i) {
+        tables = one.clusters[i].base == two.clusters[i].base;
+    }
+    for (u32 slot = 0U; tables && slot < one.slots; ++slot) {
+        tables = one.island(slot) == two.island(slot);
+    }
+    tables = tables && (one.watchers.empty() || same(one.watch_at, two.watch_at));
+    check(tables, name + ": the same tables");
+    quick += one.shortcut ? 1U : 0U;
+}
+
+// Arrays whose rates read a random mix of values, mostly their own.
+std::string invent_rates(const u64 seed)
+{
+    u64 draw = 9000U;
+    const auto pick = [&](const u32 n) { return static_cast<u32>(random::fold(seed, ++draw) % n); };
+    std::string out = "run 1 s\nvar top = 1\nvar peak = 2\n";
+    const u32 shared = pick(12U);  // one scenario in twelve has a state at the top
+    if (shared == 0U) {
+        out += "state level = 0 rate (top - level) / 1 s\n";
+    }
+    const u32 parts = 1U + pick(3U);
+    for (u32 k = 0U; k < parts; ++k) {
+        const std::string me = std::to_string(k);
+        const u32 size = 1U + pick(6U);
+        const u32 states = pick(5U);
+        out += "part P" + me + " {\n  var u = index\n  param w = 2\n";
+        for (u32 i = 0U; i < states; ++i) {
+            const std::string x = "x" + std::to_string(i);
+            out += "  state " + x + " = 0 rate (";
+            for (u32 terms = 1U + pick(4U); terms != 0U; --terms) {
+                const u32 kind = pick(40U);
+                out += kind == 0U ? "a" + me + "[mod(index + 1, " + std::to_string(size) + ")].u" : kind == 1U ? "x0"
+                    : kind == 2U && shared == 0U                                                               ? "level"
+                    : kind < 12U                                                                               ? "u"
+                    : kind < 20U                                                                               ? "top"
+                    : kind < 26U                                                                               ? "peak"
+                    : kind < 30U                                                                               ? "sin(time / 1 s)"
+                                                                                                               : "w";
+                out += " + ";
+            }
+            out += "1 - " + x + ") / 1 s\n";
+        }
+        out += "}\nuse a" + me + "[" + std::to_string(size) + "] = P" + me + "()\n";
+    }
+    return out;
+}
+
+void test_tables(const std::string& root)
+{
+    u32 quick = 0U;
+    const std::pair<const char*, const char*> cases[] = {
+        {"own", "run 1 s\npart T { var u = 1\nstate x = 0 rate (u - x) / 1 s\nstate y = 0 rate (u + u - y) / 2 s }\nuse t[5] = T()\n"},
+        {"both of one element", "run 1 s\npart T { state x = 0 rate (y - x) / 1 s\nstate y = 1 rate (x - y) / 2 s }\nuse t[5] = T()\n"},
+        {"one reads the other", "run 1 s\npart T { state x = 0 rate (1 - x) / 1 s\nstate y = 1 rate (x - y) / 2 s }\nuse t[5] = T()\n"},
+        {"top value", "run 1 s\nvar u = 1\npart T { var w = 2\nstate x = 0 rate (u * w - x) / 1 s }\nuse t[5] = T()\nuse r[3] = T()\n"},
+        {"top state", "run 1 s\nstate u = 1 rate (0 - u) / 1 s\npart T { state x = 0 rate (u - x) / 1 s }\nuse t[5] = T()\n"},
+        {"alone at the top", "run 1 s\nvar w = 3\nstate u = 1 rate (w - u) / 1 s\npart T { state x = 0 rate (w - x) / 1 s }\nuse t[5] = T()\n"},
+        {"neighbour", "run 1 s\npart T { state x = index rate (t[mod(index + 1, 5)].x - x) / 1 s }\nuse t[5] = T()\n"},
+        {"neighbour's variable", "run 1 s\npart T { var u = index\nstate x = index rate (t[mod(index + 1, 5)].u - x) / 1 s }\nuse t[5] = T()\n"},
+        {"sum", "run 1 s\npart T { var u = index }\nuse t[5] = T()\nstate x = 0 rate (sum(t.u) - x) / 1 s\n"},
+        {"clock", "run 1 s\npart T { state x = 0 rate (sin(time / 1 s) - x) / 1 s }\nuse t[5] = T()\n"},
+        {"watched", "run 1 s\npart T { var n = 0\nstate x = 0 rate (1 - x) / 1 s\nwhen x > 0.5 { n += 1 } }\nuse t[5] = T()\n"},
+        {"nothing continuous", "run 1 s\npart T { var n = 0\nevery 1 s { n += 1 } }\nuse t[5] = T()\n"},
+        {"only a condition", "run 1 s\npart T { var n = 0\nvar m = 0\nevery 1 s { n += 1 }\nwhen n > 0.5 { m += 1 } }\nuse t[5] = T()\n"},
+    };
+    for (const auto& [name, source] : cases) {
+        Program p{};
+        const std::string held = source;
+        check(compile(p, Str{held.data(), static_cast<u32>(held.size())}), std::string(name) + " compiles: " + text(p.syntax.fault.text));
+        same_tables(held, name, quick);
+    }
+    for (const char* name : {"greenhouse", "pcba", "iot", "motor", "rack"}) {
+        same_tables(slurp(root + "/scenarios/" + name + ".arc"), name, quick);
+    }
+    for (u64 seed = 1U; seed <= 150U; ++seed) {
+        same_tables(invent(seed), "invented " + std::to_string(seed), quick);
+        same_tables(invent_wide(seed), "wide " + std::to_string(seed), quick);
+        same_tables(invent_mail(seed), "mail " + std::to_string(seed), quick);
+    }
+    for (u64 seed = 1U; seed <= 600U; ++seed) {
+        same_tables(invent_rates(seed), "rates " + std::to_string(seed), quick);
+    }
+    check(quick > 300U, "the short way was taken: " + std::to_string(quick));
+}
+
 // Large worlds start, save and restore on threads. That must not show.
 void test_vast()
 {
@@ -746,7 +852,7 @@ void test_vast()
     for (u32 kind = 0U; kind < 4U; ++kind) {
         std::string source = head + starts[kind] + tail;
         if (kind == 3U) {
-            source.replace(source.find("shift - 0 s"), 11U, "(12345.5 - index) * 1 us");  // late elements start in the past
+            source.replace(source.find("shift - 0 s"), 11U, "(12345.5 - index + uniform(0, 1) / 4) * 1 us");  // late elements start in the past
         }
         Program p{};
         check(compile(p, Str{source.data(), static_cast<u32>(source.size())}), "the vast scenario compiles: " + text(p.syntax.fault.text));
@@ -756,8 +862,18 @@ void test_vast()
         check(one.core.failed == (kind % 2U), "odd ones fail at the start");
         check(text(one.why) == text(wide.why) && text(one.why) == text(calm.why), "the same failure: " + text(one.why) + " / " + text(calm.why) + " / " + text(wide.why));
         check(one.hash() == calm.hash() && one.hash() == wide.hash(), "threads start the same world");
+        check(calm.core.work == wide.core.work && calm.evals == wide.evals && one.core.work == wide.core.work, "and count the same work: " + std::to_string(one.core.work) + " / " + std::to_string(calm.core.work) + " / " + std::to_string(wide.core.work));
         if (one.core.failed != 0U) {
             continue;
+        }
+        for (const u64 most_work : {one.core.work / 10U, one.core.work / 2U, one.core.work - 1U, one.core.work}) {
+            Limits tight{};
+            tight.work = most_work;
+            World alone{p, 5U, tight, {.lanes = 1U}};
+            World many{p, 5U, tight, {.lanes = 3000U}, pool.crew()};
+            check(alone.hash() == many.hash() && alone.core.work == many.core.work, "a tight limit starts the same world");
+            check(alone.run(nanos(1.5)) == Status::failed && many.run(nanos(1.5)) == Status::failed, "and stops it");
+            check(text(alone.why) == text(many.why), "for the same reason: " + text(alone.why) + " / " + text(many.why));
         }
         check(wide.side_count > 2000U, "thousands of lanes");
         for (World* w : {&one, &calm, &wide}) {
@@ -781,6 +897,25 @@ void test_vast()
             check(!wide.restore(second.ptr, second.len) && wide.hash() == then, "a damaged image is refused and changes nothing");
             second[at] ^= 0x80U;
         }
+        // A forged image: sealed, but with a value that cannot be.
+        const u32 values = 32U + (wide.side_count + 1U) * static_cast<u32>(sizeof(Core));
+        u64 held = 0U;
+        std::memcpy(&held, second.ptr + values, 8U);
+        check(held == p.slots && held > 140000U, "the values come first, in more than one stretch");
+        for (const u64 place : {u64{0U}, held / 2U, held * 9U / 10U, held - 1U}) {
+            u8* const at = second.ptr + values + 8U + place * 8U;
+            double real = 0.0;
+            std::memcpy(&real, at, 8U);
+            const double wrong = __builtin_nan("");
+            std::memcpy(at, &wrong, 8U);
+            u64 sum = World::digest(second.ptr + 24U, second.len - 24U);
+            std::memcpy(second.ptr + 16U, &sum, 8U);
+            check(!wide.restore(second.ptr, second.len) && wide.hash() == then, "a forged value is refused wherever it is");
+            std::memcpy(at, &real, 8U);
+            sum = World::digest(second.ptr + 24U, second.len - 24U);
+            std::memcpy(second.ptr + 16U, &sum, 8U);
+        }
+        check(wide.restore(second.ptr, second.len) && wide.hash() == then, "and the real one is not");
         check(one.run(nanos(3.0)) == Status::ok && wide.run(nanos(3.0)) == Status::ok && one.hash() == wide.hash(), "and it goes on the same");
     }
 }
@@ -1225,6 +1360,7 @@ int main(int argc, char** argv)
         {"sparse", test_sparse},
         {"equivalence", [&] { test_equivalence(part, parts); }},
         {"lanes", [&] { test_lanes(part, parts, invent_wide); }},
+        {"tables", [&] { test_tables(root); }},
         {"vast", test_vast},
         {"mail", [&] { test_lanes(part, parts, invent_mail); }},
         {"apart", test_apart},

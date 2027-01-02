@@ -395,7 +395,7 @@ struct Lane {
     // Brings a state's island to the present before it is read or written.
     void ensure(const u32 slot) noexcept
     {
-        const u32 island = p.home[slot];
+        const u32 island = p.island(slot);
         mine(island);
         if (island != none && clock[island] != core.now) {
             refresh(island);
@@ -991,7 +991,7 @@ struct Lane {
             fail("a value stopped being finite (division by zero or overflow)", pc == none ? none : p.where[pc]);
             return;
         }
-        const u32 island = p.home[slot];
+        const u32 island = p.island(slot);
         if (island != none) {
             ensure(slot);
             v[slot] = value;
@@ -1005,8 +1005,8 @@ struct Lane {
         if (bits(v[slot]) == bits(value)) {
             return;
         }
-        const u32 first = p.watch_at[slot];
-        const u32 last = p.watch_at[slot + 1U];
+        const u32 first = p.watchers.len == 0U ? 0U : p.watch_at[slot];
+        const u32 last = p.watchers.len == 0U ? 0U : p.watch_at[slot + 1U];
         for (u32 i = first; i < last; ++i) {
             const u32 reader = p.watchers[i];
             if ((reader & guard_bit) == 0U) {
@@ -2026,12 +2026,16 @@ struct World : Lane {
             }
             each(pieces, true, [&](const u32 i) { helpers[i].fill(init, static_cast<u32>(u64{block.count} * i / pieces), static_cast<u32>(u64{block.count} * (i + 1U) / pieces)); });
             bool good = true;
+            u64 work = core.work;
             for (u32 i = 0U; i < pieces; ++i) {
                 good = good && helpers[i].core.failed == 0U;
-                core.work += helpers[i].core.work;
+                work += helpers[i].core.work;
                 helpers[i].core.work = 0U;
             }
-            if (!good) {
+            good = good && work <= limits.work;
+            if (good) {
+                core.work = work;
+            } else {
                 // Once more in order, to stop where one thread would.
                 for (u32 i = 0U; i < block.count; ++i) {
                     column[size_t{i} * block.stride] = 0.0;
@@ -2073,11 +2077,13 @@ struct World : Lane {
         launch_all(atoms.ptr, atoms.ptr + at[1]);
         bool good = core.failed == 0U;
         u64 total = heap.size();
+        u64 work = core.work;
         for (u32 i = 0U; i < side_count; ++i) {
+            work += sides[i].core.work;
             good = good && sides[i].core.failed == 0U;
             total += sides[i].heap.size();
         }
-        good = good && total <= limits.queue;
+        good = good && total <= limits.queue && work <= limits.work;
         for (u32 i = 0U; i < side_count; ++i) {
             Lane& side = sides[i];
             if (good) {

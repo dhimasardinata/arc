@@ -227,7 +227,7 @@ struct Splitter {
     [[nodiscard]] bool fixed(const u32 slot) const noexcept
     {
         const u32 block = block_of(slot);
-        if (p.home[slot] != none) {
+        if (p.island(slot) != none) {
             return false;
         }
         return p.blocks[block].count == 1U || !stirs(block, (slot - p.blocks[block].base) % p.blocks[block].stride);
@@ -376,7 +376,7 @@ struct Splitter {
             const Ins& ins = p.code[r.start + i];
             if (ins.op == Op::ld) {
                 const u32 block = block_of(ins.b);
-                if (p.home[ins.b] != none || stirs(block, (ins.b - p.blocks[block].base) % p.blocks[block].stride)) {
+                if (p.island(ins.b) != none || stirs(block, (ins.b - p.blocks[block].base) % p.blocks[block].stride)) {
                     return false;
                 }
             } else if (ins.op == Op::ldr) {
@@ -493,9 +493,9 @@ struct Splitter {
             }
             --steps;
             if (ins.op == Op::lds) {
-                fn(p.home[ins.b]);
+                fn(p.island(ins.b));
             } else if (ins.op == Op::ldsr) {
-                fn(p.home[p.blocks[r.block].base + item * p.blocks[r.block].stride + ins.b]);
+                fn(p.island(p.blocks[r.block].base + item * p.blocks[r.block].stride + ins.b));
             } else if (ins.op >= Op::sum && ins.op <= Op::most) {
                 for (u32 k = 0U; k < p.blocks[ins.c].count && steps != 0U; ++k) {
                     sees(ins.b, k, fn);
@@ -730,7 +730,7 @@ struct Splitter {
                 case Op::ld:
                 case Op::lds: {
                     const u32 block = block_of(ins.b);
-                    if (p.home[ins.b] != none ? out.calm_island[p.home[ins.b]] == 0U : block != 0U && stirs(block, (ins.b - p.blocks[block].base) % p.blocks[block].stride)) {
+                    if (p.island(ins.b) != none ? out.calm_island[p.island(ins.b)] == 0U : block != 0U && stirs(block, (ins.b - p.blocks[block].base) % p.blocks[block].stride)) {
                         return false;
                     }
                     break;
@@ -821,8 +821,8 @@ struct Splitter {
                 }
             };
             for (u32 slot = 0U; slot < out.calm_slot.len; ++slot) {
-                bool stays = open[slot] == 0U && (p.home[slot] == none || out.calm_island[p.home[slot]] != 0U);
-                for (u32 i = p.watch_at[slot]; stays && i < p.watch_at[slot + 1U]; ++i) {
+                bool stays = open[slot] == 0U && (p.island(slot) == none || out.calm_island[p.island(slot)] != 0U);
+                for (u32 i = p.watchers.empty() ? 0U : p.watch_at[slot]; stays && !p.watchers.empty() && i < p.watch_at[slot + 1U]; ++i) {
                     stays = calm_reader(p.watchers[i]);
                 }
                 keep(out.calm_slot[slot], stays);
