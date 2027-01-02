@@ -77,7 +77,7 @@ order in memory. Most of the time went into waiting for memory, so a better queu
 alone could not fix it. Lanes change the order of the work, not of the results,
 and give parallelism for free. The split is conservative: whatever cannot be shown
 to be independent stays in the main lane. *Cost:* about 600 lines; a main loop
-much faster than the elements pays for looking at the lanes (up to 17 % in the worst case
+much faster than the elements pays for looking at the lanes (22 % in the worst case
 we built); a failed run leaves other parts slightly ahead; old snapshots no longer
 load. *Would change it:* scenarios of elements that only talk over links; they need
 a look-ahead from link delay, which lanes do not have.

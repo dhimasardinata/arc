@@ -2,28 +2,66 @@
 
 ```sh
 tools/engine.sh bench --quick --gate reference     # compare with the stored run
-tools/engine.sh bench --repeats 3 --save NAME      # record your machine (100 s)
+tools/engine.sh bench --repeats 5 --save NAME      # record your machine (4 min)
 ```
 
-Raw samples: `engine/bench/baselines/reference.json`. Medians of three runs,
-each in a fresh process; the file has minimum and maximum.
+Raw samples: `engine/bench/baselines/reference.json`. Medians of five runs, each in
+a fresh process, going round all cases in turn; the file has every sample.
 
-**Machine.** Shared cloud VM, 4 virtual cores, Xeon 2.3 GHz, 15 GB, Linux,
-g++ 13.3 `-O2`. Virtual machines are noisy: read differences below 10 % as none.
+**Machine.** Shared cloud VM, 4 virtual cores, Xeon 2.1 GHz with 2 MB L2 each, Linux,
+g++ 13.3 `-O2`. The VM has spells in which everything runs 1.5 times slower, so the
+slowest sample is often 1.5 times the median. Read differences below 10 % as none.
 
-## There is no "before"
+## Lanes: before and after
 
-Arc had no virtual time, event queue or plant model, so there is no older figure
-to be faster than. The comparisons below are between methods *inside* the
+One world split into [lanes](./architecture#main-ideas), against the engine before
+them (commit `c8d6eba`). Old, new and four threads took turns on one machine, seven
+samples each, in `lanes-before-after.json`. Nanoseconds per event, median and range:
+
+| Workload | One queue | Lanes, 1 thread | Lanes, 4 threads | Gain |
+| --- | ---: | ---: | ---: | --- |
+| 1,000,000 timers | 565 (504–605) | 125 (123–130) | 33 (29–39) | 4.5×, 17× |
+| 100,000 timers | 181 (178–246) | 80 (79–128) | 24 (20–26) | 2.3×, 7.4× |
+| 10,000 timers | 119 (115–123) | 64 (62–66) | 18 (17–25) | 1.9×, 6.6× |
+| 1,000 timers | 83 (82–94) | 64 (63–104) | 22 (19–30) | 1.3×, 3.7× |
+| 1,000,000 tanks | 1,447 (1,248–2,382) | 572 (555–819) | 147 (132–165) | 2.5×, 9.8× |
+| 100,000 tanks | 635 (624–695) | 462 (442–700) | 120 (107–145) | 1.4×, 5.3× |
+| 10,000 rooms | 20,840 (19,620–37,470) | 17,590 (16,260–22,490) | 4,420 (4,330–5,850) | 1.2×, 4.7× |
+| 1,000,000 in a cohort | 24.5 (23–32) | 23.8 (22–39) | 6.5 (5.9–8.0) | none, 3.8× |
+| 1,000 in a cohort | 22 (21–34) | 29 (23–36) | 9.4 (8.4–12) | see below, 2.3× |
+| one timer, one tank, the five scenarios | | as before | too few elements | **none** |
+
+The results are bit for bit the same, including the trace and every note.
+
+Two medians in the raw file look worse than they are. The IoT scenario shows 24 ms
+against 14.6; forty more alternating samples gave 14.7 for both. The small cohort was
+sampled again as well: 22.9 against 21.4 ns, 7 % slower (15 samples).
+
+What it costs, or does not help:
+
+- **Coupled worlds gain nothing.** If every element writes one shared variable,
+  10,000 timers take 1.64 s against 1.75 s before, on one thread whatever you ask for.
+- **A main loop much faster than the elements pays for the lanes.** 10,000 timers of
+  1–2 s beside a 1 ms loop: 230 ms against 188 ms, 22 % slower (21 samples). This is the
+  worst case we found.
+- **Memory.** 58 bytes per timer instead of 54 at a million. Peak memory of a
+  million-strong cohort rises from 34 to 50 MB, as elements are listed by lane.
+- **Small worlds** have a few hundred bytes more per lane: 97 against 53 bytes per
+  element at a thousand timers.
+
+## Against plain methods
+
+Before the engine, Arc had no virtual time, event queue or plant model, so there is
+nothing older to compare with. The comparisons below are between methods *inside* the
 engine, where both give the same answer.
 
 | Workload | Plain method | Used method | Change | Same result? | Price |
 | --- | ---: | ---: | --- | --- | --- |
-| 1,000 uncoupled tanks, one disturbed per event | 205.3 µs/event | 0.350 µs/event | 205.0 µs less, 587× | within 1e-9 | a partition at compile time |
-| 100 tanks, as above | 20.5 µs/event | 0.327 µs/event | 20.1 µs less, 63× | within 1e-9 | as above |
-| 1 tank | 0.327 µs/event | 0.328 µs/event | none | yes | as above |
-| 1,000 equal timers as one cohort | 99.3 ns/event | 17.8 ns/event | 81.5 ns less, 5.6× | bit for bit | – |
-| PCBA test, closed form for RK45 | 12.1 s | 5.7 ms | 12.1 s less, 2,100× | within 3e-6 | only linear, uncoupled states |
+| 1,000 uncoupled tanks, one disturbed per event | 286 µs/event | 0.408 µs/event | 285 µs less, 700× | within 1e-9 | a partition at compile time |
+| 100 tanks, as above | 28.8 µs/event | 0.400 µs/event | 28.4 µs less, 72× | within 1e-9 | as above |
+| 1 tank | 0.404 µs/event | 0.405 µs/event | none | yes | as above |
+| 1,000 equal timers as one cohort | 79 ns/event | 23 ns/event | 56 ns less, 3.4× | bit for bit | – |
+| PCBA test, closed form for RK45 | 16.3 s | 9.5 ms | 16.3 s less, 1,700× | within 3e-6 | only linear, uncoupled states |
 
 How to read them:
 
@@ -39,35 +77,51 @@ How to read them:
 
 Time per event in nanoseconds. One event is one handler run on one entity.
 
-| Entities | Independent timers | Cohort | Tanks (physics) | Rooms (crossings) |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 47.6 | 47.9 | 328 | 15,000 |
-| 100 | 57.9 | 18.1 | 327 | 14,100 |
-| 1,000 | 68.9 | 17.8 | 350 | 14,500 |
-| 10,000 | 98.2 | 17.9 | 380 | 15,100 |
-| 100,000 | 187 | 17.8 | 782 | 12,200 |
-| 1,000,000 | 764 | 20.2 | 1,629 | not run |
+| Entities | Timers | Cohort | Tanks (physics) | Plant (coupled) | Rooms (crossings) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 63 | 97 | 405 | 170 | 29,300 |
+| 100 | 69 | 23 | 400 | 225 | 17,300 |
+| 1,000 | 77 | 23 | 408 | 180 | 17,400 |
+| 10,000 | 65 | 23 | 615 | 201 | 21,500 |
+| 100,000 | 80 | 23 | 463 | 230 | 15,400 |
+| 1,000,000 | 128 | 24 | 564 | 352 | not run |
 
-Above 10,000 entities the working set leaves the cache and cost rises. At a
-million, independent timers cost 16 times as much per event as one does.
+The bumps (97, 225, 615, 29,300) are slow spells of the VM: the fastest samples there are
+61, 177, 412 and 18,500. In "plant", all machines report to a supervisor every ten
+seconds, which sets their pace. At a million, one event costs about twice what it
+costs in a small world; with one queue it was nine to ten times.
+
+More threads for one world:
+
+| | 1 | 2 | 4 | Speed-up on 4 |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000,000 timers | 128 | 62 | 36 | 3.6 |
+| 1,000,000 in a cohort | 23.6 | 13.1 | 6.6 | 3.6 |
+| 1,000,000 tanks | 564 | 296 | 142 | 4.0 |
+| 100,000 in a plant | 230 | 102 | 58 | 4.0 |
+| 10,000 rooms | 21,500 | 8,550 | 5,460 | 3.9 |
+
+Four cores is all this machine has; more have not been tried.
 
 | At a million | Timers | Cohort | Tanks |
 | --- | ---: | ---: | ---: |
-| Peak memory | 126 MB | 34 MB | 231 MB |
-| Snapshot | 32 ms | 3.8 ms | 55 ms |
-| Restore | 44 ms | 5.1 ms | 71 ms |
-| Compile and start | 76 ms | 19 ms | 149 ms |
+| Peak memory | 124 MB | 50 MB | 224 MB |
+| Snapshot | 18 ms | 3.7 ms | 36 ms |
+| Restore | 28 ms | 4.7 ms | 51 ms |
+| Compile and start | 92 ms | 48 ms | 237 ms |
 
-A running world allocates nothing per event once its arrays have grown.
+Compiling, starting and snapshots still use one core. A running world allocates nothing
+per event once its arrays have grown.
 
 ## Latency of one event
 
-Nanoseconds, including 20 ns for reading the clock.
+Nanoseconds, including 24 ns for reading the clock. Asking for one event at a time has to
+merge the lanes, which costs more than running freely.
 
 | | p50 | p95 | p99 | p99.9 |
 | --- | ---: | ---: | ---: | ---: |
-| 1,000 timers | 128 | 172 | 219 | 391 |
-| 1,000 rooms | 370 | 1,506 | 2,197 | 3,556 |
+| 10,000 timers | 177 | 233 | 288 | 438 |
+| 1,000 rooms | 492 | 1,950 | 2,822 | 6,249 |
 
 This is wall time on a desktop system, not a real-time guarantee.
 
@@ -75,24 +129,24 @@ This is wall time on a desktop system, not a real-time guarantee.
 
 | Scenario | Simulated | Time |
 | --- | ---: | ---: |
-| Greenhouse | 3 days | 60 ms |
-| IoT network | 6 h | 12 ms |
-| Motor | 3 s | 17 ms |
-| PCBA test | 2,010 s | 5.7 ms |
-| Rack | 4 h | 169 ms |
+| Greenhouse | 3 days | 120 ms (79 at best) |
+| IoT network | 6 h | 16 ms |
+| Motor | 3 s | 23 ms |
+| PCBA test | 2,010 s | 9.5 ms (6.4 at best) |
+| Rack | 4 h | 225 ms |
 
-A sweep of 32 greenhouse runs takes 1.92 s on one worker, 1.45 s on two and
-0.65 s on four: 3.0 times on four cores, not the 4 one would hope for.
-
-The machine seems to set that limit, not the engine. Splitting the same work over
-four separate processes, which share nothing, was no faster (673 to 725 ms, against
-635 to 733 ms with threads, three trials each). A plain counting loop also slows down
-when four copies run at once: from about 0.28 s to between 0.40 and 0.55 s. Whether
-the engine scales further on four physical cores has not been measured.
+A sweep of 32 greenhouse runs takes 3.40 s on one worker, 1.36 s on two and 0.80 s on
+four. The ratio of 4.3 on four cores is helped by noise in the first figure; nearer the
+truth is "close to four". An earlier VM reached only 3.0, and there four copies of a plain
+counting loop slowed each other down as well. Here they do not.
 
 ## Tried and not kept
 
-- Radix and calendar queues: see [Decisions](./decisions), no. 4.
+- Radix and calendar queues: see [Decisions](./decisions), no. 4 and 10.
+- 1,024 lanes instead of 256: 12 % faster at a million timers, but every main event
+  would look at four times as many lanes.
+- Merging lanes event by event whenever fewer events than lanes are due: slower from
+  about 60 events per window, so it is used below 16.
 - Bisecting crossings to 1 ns at once: replaced, no. 5.
 - Recording in the browser at every event: too much data; it samples instead.
 
