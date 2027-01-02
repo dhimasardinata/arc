@@ -4,13 +4,14 @@
 
     lab = arclab.Lab(open("scenarios/greenhouse.arc").read(), {"target": "26 degC"})
     lab.run()
-    print(lab.measures()["cost"], lab.held())
+    print(lab.measures()["energy_used"], lab.held())
 
 Build the library first: tools/engine.sh build
 """
 
 import ctypes
 import json
+import math
 import os
 import pathlib
 import struct
@@ -139,7 +140,7 @@ class Lab:
     def get(self, name: str) -> float:
         raw = name.encode()
         value = self._lib.arc_peek(self._handle(), raw, len(raw))
-        if value != value:
+        if math.isnan(value):
             raise KeyError(name)
         return value
 

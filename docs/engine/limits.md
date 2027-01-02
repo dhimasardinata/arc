@@ -22,7 +22,8 @@ State of the repository. "Verified" means by an automated test that ran.
 | Capability | State |
 | --- | --- |
 | Firmware headers: compile contracts, host logic | verified on host stubs |
-| Firmware headers on an ESP32-S3 | hardware-dependent; not run here |
+| Firmware build for ESP32-S3 | verified by the `build` workflow |
+| Firmware running on an ESP32-S3 | hardware-dependent; not run here |
 | Firmware headers on ESP32-S31 | experimental, blocked by its own readiness check |
 | `arc::sim` pin traces and FIFOs | verified; superseded for system simulation, kept |
 | Existing TLA+ models | checked for structure only; no model checker here |

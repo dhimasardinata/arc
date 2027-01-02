@@ -33,5 +33,5 @@ See the roadmap in `docs/engine/limits.md`; it is ordered.
 ## CI
 
 `.github/workflows/engine.yml` runs the checks on pull requests and on pushes to
-`main` that touch the engine. Its steps passed locally; update this line and
-`progress.json` after its first run on GitHub.
+`main` that touch the engine. It first
+passed on GitHub for pull request 17. The `build` workflow compiles the firmware.
