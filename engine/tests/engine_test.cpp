@@ -549,6 +549,82 @@ std::string invent_wide(const u64 seed)
     return s.str();
 }
 
+// Elements that write to each other. Times are round on purpose: many messages
+// then arrive at the same nanosecond, and only the exact order gives the same sums.
+std::string invent_mail(const u64 seed)
+{
+    u64 draw = 5000U;
+    const auto pick = [&](const u32 n) { return static_cast<u32>(random::fold(seed, ++draw) % n); };
+    const auto often = [&](const u32 percent) { return pick(100U) < percent; };
+    std::ostringstream s;
+    const u32 count = 12U + pick(50U);
+    const bool two = often(40U);
+    const u32 other = two ? 8U + pick(40U) : count;
+    const char* const jumps[] = {"index + 1", "index + 5", "index * 7 + 3", "index + floor(uniform(0, 9))", "floor(index / 2)"};
+    const auto who = [&](const std::string& part, const u32 n) { return part + "[mod(" + jumps[pick(5U)] + ", " + std::to_string(n) + ")]"; };
+    s << "run 60 s\nrecord every " << 1 + pick(9U) << " s\nsolver auto tol 1e-4 step 5 s\nparam gain = 2\nparam lag = " << (often(20U) ? 0U : 50U * pick(6U)) << " ms\nvar mode = 1\nvar total = 0\nvar news = 0\nvar ticks = 0\n";
+    const auto link = [&](const char* name) {
+        s << "  link " << name << " { ";
+        s << (often(70U) ? "rate 320 bps; " : often(50U) ? "rate (100 + 20 * mod(index, 5)) * 1 bps; "
+                                                         : "");
+        s << "latency " << (often(50U) ? "lag" : often(50U) ? "100 ms * (1 + mod(index, 3))"
+                                : often(50U)                ? "mode * 100 ms"
+                                                            : "0 ms");
+        s << (often(30U) ? "; jitter 200 ms" : "") << (often(40U) ? "; loss 25 %; retry 1" : "") << (often(30U) ? "; queue 2" : "") << " }\n";
+    };
+    bool told = false;
+    const std::string far = two ? "peer" : "cell";
+    s << "part Cell {\n  var u = 1\n  var heard = 0\n  var note = 0\n  var seen = 0\n";
+    link("bus");
+    link("relay");
+    s << "  state x = 1 rate (u - x) / " << 1 + pick(5U) << " s\n";
+    if (often(60U)) {
+        s << "  when x > 1.2 { seen += 1; x = 0.5" << (often(50U) ? "; log \"high\", x" : "") << " }\n";
+    }
+    const char* const waits[] = {"1 s", "500 ms + 100 ms * mod(index, 4)", "exponential(1 s)", "2 s"};
+    if (often(40U)) {
+        s << "  link tell { rate 320 bps; latency 100 ms }\n  every 1 s { send tell 1 B { news = u } }\n"
+          << (often(50U) ? "  when tell.arrived > 4 { seen += 1 }\n" : "") << (often(50U) ? "  every 3 s { seen += tell.arrived / 10 }\n" : "");
+        told = true;
+    }
+    s << "  every " << waits[pick(4U)] << (often(40U) ? " phase 100 ms * mod(index, 3)" : "") << " {\n    u = 1 + mod(u * 1.7 + index * 0.1, 1.5)\n";
+    s << "    send bus " << 1 + pick(4U) << " B { " << who("cell", count) << ".heard = u";
+    if (often(50U)) {
+        s << ", " << who(far, other) << ".heard = u * 2";
+    }
+    if (often(40U)) {
+        s << ", note = u";
+    }
+    s << " }\n  }\n  on heard { seen = mod(seen * 1.3 + heard, 10)";
+    if (often(60U)) {
+        s << "; if heard > 1.5 { send relay 1 B { " << who(far, other) << ".heard = heard * 0.6 } }";
+    }
+    s << (often(40U) ? "; log \"heard\", heard" : "") << " }\n  when seen > 5 { u = u * 0.9" << (often(25U) ? " + ticks * 0.01" : "") << " }\n}\nuse cell[" << count << "] = Cell()\n";
+    if (two) {
+        s << "part Peer {\n  var heard = 0\n  var seen = 0\n  link up { rate 640 bps; latency 100 ms }\n  on heard { seen = mod(seen * 1.7 + heard, 10)" << (often(60U) ? "; send up 1 B { " + who("cell", count) + ".heard = heard * 0.7 }" : std::string()) << " }\n";
+        s << (often(50U) ? "  every 1 s { send up 2 B { " + who("cell", count) + ".heard = seen } }\n" : "") << "}\nuse peer[" << other << "] = Peer()\n";
+    }
+    if (often(40U)) {
+        s << "on news { total = mod(total * 1.1 + news" << (told && often(50U) ? " + cell[mod(floor(news * 31), 12)].tell.arrived" : "") << ", 100)" << (often(50U) ? "; cell[mod(floor(total), " + std::to_string(count) + ")].u = 1.2" : "") << (often(50U) ? "; log \"news\", total" : "") << " }\n";
+    }
+    // Things of the top level that the elements may or may not notice.
+    if (often(60U)) {
+        s << "state level = 0 rate (ticks - level) / 2 s\nevery 300 ms { ticks = mod(ticks + 1, 7)" << (often(40U) ? "; log \"tick\", level" : "") << (often(30U) ? "; total += level" : "") << " }\n";
+        s << "var highs = 0\nwhen level > 3 { highs += 1" << (often(30U) ? "; mode = 2" : "") << (often(30U) ? "; cell[2].u = 1.1" : "") << " }\n";
+        if (often(30U)) {
+            s << "fault slow at 5 s for 7 s\nevery 700 ms { if slow { ticks = 0 } }\n";
+        }
+    }
+    if (often(40U)) {
+        s << "link down { rate 1 kbps; latency 100 ms }\nevery 1 s { send down 4 B { cell[" << pick(count) << "].heard = 3, cell[" << pick(count) << "].note = mode } }\n";
+    }
+    if (often(50U)) {
+        s << "every 4 s { mode = 3 - mode; total += sum(cell.seen); cell[3].u = 1.5 }\n";
+    }
+    s << "measure top = max(max(cell.seen))\nmeasure end = final(sum(cell.seen))\nmeasure sent = final(sum(cell.bus.sent))\nmeasure got = final(sum(cell.bus.arrived))\n";
+    return s.str();
+}
+
 // Everything a run lets out, with event numbers replaced by what they refer to.
 struct Seen {
     u64 hash{};
@@ -570,18 +646,21 @@ struct Seen {
     }
 };
 
-void test_lanes(const u64 part, const u64 parts)
+void test_lanes(const u64 part, const u64 parts, std::string (*make)(u64))
 {
     u32 wide = 0U;
     u32 all = 0U;
     Pool pool{3U};
     for (u64 seed = 1U + part; seed <= 120U && failures == 0U; seed += parts) {
-        const std::string source = invent_wide(seed);
+        const std::string source = make(seed);
         const auto poke = [](Sim& s) {
             u32 symbol = 0U;
             u32 item = 0U;
             check(s.w->resolve("gain", symbol, item) && s.w->poke(symbol, item, 2.5, nanos(13.125)), "poke a parameter");
             check(s.w->resolve("cell[6].u", symbol, item) && s.w->poke(symbol, item, 0.7, nanos(17.0)), "poke an element");
+            if (s.w->resolve("lag", symbol, item)) {
+                check(s.w->poke(symbol, item, 0.003, nanos(13.5)), "poke a delay");
+            }
         };
         const auto look = [&](World& w, const bool rows) {
             Seen out{.hash = w.hash()};
@@ -612,11 +691,12 @@ void test_lanes(const u64 part, const u64 parts)
             Status status = Status::budget;
             while (status == Status::budget) {
                 status = s.w->run(nanos(30.0), budget);
+                check(!s.w->torn, "no message is left half delivered");
             }
             check(status == Status::ok, "wide scenario runs: " + text(s.w->why) + "\n" + source);
             if (oracle.lanes == 200U) {
                 ++all;
-                wide += s.w->side_count != 0U ? 1U : 0U;
+                wide += s.w->side_count != 0U && (make != invent_mail || (!s.w->parts.hops.empty() && s.w->ahead > 0 && s.w->ahead != Lane::never())) ? 1U : 0U;
             }
             return look(*s.w, rows);
         };
@@ -628,7 +708,7 @@ void test_lanes(const u64 part, const u64 parts)
         };
         same(whole({.lanes = 200U}, false, ~u64{0U}, true), "many lanes change nothing");
         same(whole({.lanes = 3U}, true, ~u64{0U}, true), "threads change nothing");
-        same(whole({}, false, 7U, true), "lanes in small steps change nothing");
+        same(whole({.lanes = 30U}, false, 7U, true), "lanes in small steps change nothing");
         check(whole({.split = true, .lanes = 9U}, false, ~u64{0U}, false).hash == want.hash, "per-element events agree" + tag);
         Sim s(source, seed, {.lanes = 40U});
         s.w->crew = pool.crew();
@@ -651,6 +731,7 @@ void test_lanes(const u64 part, const u64 parts)
         }
         check(s.w->hash() == want.hash, "interrupted, rewound and inspected lanes agree" + tag);
     }
+    std::printf("  %u of %u scenarios ran in lanes\n", wide, all);
     check(all < 10U || wide * 4U > all, "many of these scenarios fall apart into lanes: " + std::to_string(wide) + " of " + std::to_string(all));
 }
 
@@ -677,6 +758,30 @@ void test_apart()
         const std::string want = end({.lanes = 1U}, false);
         check(end({.lanes = 40U}, false) == want, "the same failure in lanes: " + end({.lanes = 40U}, false).substr(0U, 200U) + ", want " + want.substr(0U, 200U));
         check(end({.lanes = 7U}, true) == want, "the same failure on threads");
+    }
+    // Handlers that answer themselves or each other in circles.
+    for (const char* const to : {"x", "a[mod(index + 1, 2000)].x"}) {
+        const std::string source = std::string{"run 10 s\npart A {\n  var x = 0\n  link l { latency 100 ms }\n  at 1 s { send l { "} + to + " = x + 1 } }\n  on x { send l { " + to + " = x + 1 } }\n}\nuse a[2000] = A()\n";
+        Sim one(source, 1U, {.lanes = 1U});
+        Sim many(source, 1U);
+        one.run(10.0);
+        many.run(10.0);
+        check(many.w->side_count > 1U && one.w->hash() == many.w->hash() && many.get("a[5].x") > 80.0, "circular answers run in lanes");
+    }
+    // Lanes that would meet too often are not worth having. The answer must not
+    // depend on the seed, or snapshots would not fit.
+    for (const bool far : {false, true}) {
+        const std::string source = std::string{"run 20 s\nvar news = 0\nvar all = 0\non news { all += news }\npart A {\n  var x = index\n  link l { latency "} + (far ? "200 ms" : "10 us") + " }\n  every exponential(1 s) { x += 1; send l { a[mod(index * 7, 4000)].x = x / 2 } }\n  every 2 s { send l { news = x } }\n}\nuse a[4000] = A()\n";
+        Sim one(source, 3U, {.lanes = 1U});
+        Sim many(source, 3U);
+        Sim other(source, 4U);
+        one.run(10.0);
+        many.run(10.0);
+        check((many.w->side_count != 0U) == far && many.w->side_count == other.w->side_count, "lanes only where the delay is long enough");
+        check(one.w->hash() == many.w->hash(), "reports to the top level change nothing");
+        Vec<u8> held{};
+        many.w->save(held);
+        check(other.w->restore(held.ptr, held.len) && other.w->hash() == many.w->hash(), "a snapshot fits a world with another seed");
     }
     // Limits hold for the world, not per lane.
     const std::string busy = "run 1e6 s\npart A {\n  var x = 1\n  every 1 ms + index * 1 us { x += 1 }\n}\nuse a[64] = A()\n";
@@ -1069,7 +1174,8 @@ int main(int argc, char** argv)
         {"queue", test_queue},
         {"sparse", test_sparse},
         {"equivalence", [&] { test_equivalence(part, parts); }},
-        {"lanes", [&] { test_lanes(part, parts); }},
+        {"lanes", [&] { test_lanes(part, parts, invent_wide); }},
+        {"mail", [&] { test_lanes(part, parts, invent_mail); }},
         {"apart", test_apart},
         {"golden", [&] { test_golden(root); }},
         {"errors", test_errors},

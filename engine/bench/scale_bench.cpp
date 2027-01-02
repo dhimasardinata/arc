@@ -99,6 +99,36 @@ std::string plant(const u32 n)
         "] = Cell()\nevery 10 s { pace = mean(cell.made) > 100 ? 0.5 : 1 }\n";
 }
 
+// Sensor nodes that pass readings to the next one over their own radio.
+std::string ring(const u32 n)
+{
+    const std::string count = std::to_string(n);
+    return "run 1000 s\npart Node { param wait = 1 s + 1 s * mod(index * 0.6180339887, 1)\nvar x = index\nvar heard = 0\nvar total = 0\n"
+           "link radio { rate 9.6 kbps; latency 20 ms; loss 5 %; retry 1 }\n"
+           "every wait { x += 1; send radio 24 B { node[mod(index + 1, " +
+        count + ")].heard = x } }\non heard { total += heard } }\nuse node[" + count + "] = Node()\n";
+}
+
+// The same, but every message goes to a node far away.
+std::string mesh(const u32 n)
+{
+    std::string s = ring(n);
+    const std::string next = "mod(index + 1,";
+    s.replace(s.find(next), next.size(), "mod(index * 7 + taken * 101,");
+    const std::string var = "var x = index\n";
+    s.replace(s.find(var), var.size(), "var x = index\nlet taken = x - index\n");
+    return s;
+}
+
+// Every node reports to one place.
+std::string hub(const u32 n)
+{
+    return "run 1000 s\nvar news = 0\nvar total = 0\non news { total += news }\npart Node { param wait = 1 s + 1 s * mod(index * 0.6180339887, 1)\nvar x = index\nvar k = 0\n"
+           "link radio { rate 9.6 kbps; latency 20 ms; loss 5 %; retry 1 }\n"
+           "every wait { x = mod(x * 1.1 + 1, 1000); k += 1; if mod(k, 10) < 1 { send radio 24 B { news = x } } } }\nuse node[" +
+        std::to_string(n) + "] = Node()\n";
+}
+
 void scale(const char* name, std::string (*make)(u32), const u32 n, const Oracle& oracle = {}, const u32 threads = 1U)
 {
     const std::string tag = std::string(name) + "/" + std::to_string(n) + (threads == 1U ? "" : "/" + std::to_string(threads) + " threads");
@@ -241,6 +271,12 @@ int main(int argc, char** argv)
         scale("eager", tanks, n, {.eager = true});
     } else if (what == "tanks") {
         scale("tanks", tanks, n, {}, threads);
+    } else if (what == "ring") {
+        scale("ring", ring, n, {}, threads);
+    } else if (what == "mesh") {
+        scale("mesh", mesh, n, {}, threads);
+    } else if (what == "hub") {
+        scale("hub", hub, n, {}, threads);
     } else if (what == "plant") {
         scale("plant", plant, n, {}, threads);
     } else if (what == "latency") {
@@ -252,7 +288,7 @@ int main(int argc, char** argv)
         const auto stem = path.substr(path.rfind('/') + 1U);
         scenario(path, {.eager = mode == "eager", .solver = mode == "rk45" ? 1U : none}, stem + "/" + mode);
     } else {
-        std::fprintf(stderr, "usage: scale_bench timers|cohort|split|rooms|tanks|eager|plant N [THREADS] | latency | scenario FILE auto|rk45|eager\n");
+        std::fprintf(stderr, "usage: scale_bench timers|cohort|split|rooms|tanks|eager|plant|ring|mesh|hub N [THREADS] | latency | scenario FILE auto|rk45|eager\n");
         return 2;
     }
     return 0;

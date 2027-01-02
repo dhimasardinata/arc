@@ -80,6 +80,7 @@ shards() {
     for ((i = 0; i < count; ++i)); do
         echo "$binary . equivalence $i $count"
         echo "$binary . lanes $i $count"
+        echo "$binary . mail $i $count"
     done
     for group in "${GROUPS_ALL[@]}"; do
         echo "$binary . $group"
@@ -121,6 +122,7 @@ TEXT
         echo "$OUT/engine_test_race . apart"
         for ((i = 0; i < 6; ++i)); do
             echo "$OUT/engine_test_race . lanes $i 24"
+            echo "$OUT/engine_test_race . mail $i 24"
         done
     } | parallel
     echo "arc engine sanitizers: OK"

@@ -40,6 +40,13 @@ lanes may do is settled at compile time in `lanes.hpp`; anything that touches tw
 groups, or that the top level watches, stays in the main lane. Threads come from
 the host (`engine/src/crew.hpp`); the engine itself has none.
 
+**Messages between lanes.** Elements may send to each other, and to the top level,
+over links of their own. A message sent now arrives no sooner than the shortest
+delay of its link (latency plus airtime), so all lanes run that far, exchange what
+they sent, and go on. If too little happens within a delay, one queue is faster and
+the engine uses that. The main lane works the same way: an event that neither reads
+what elements change nor changes what they read does not hold them up.
+
 **Oracles.** Each of these shortcuts can be switched off (`Oracle` in
 `world.hpp`). Tests require the slow path to give the same digest.
 

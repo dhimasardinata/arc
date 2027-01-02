@@ -76,8 +76,18 @@ With one queue, a million entities are visited in time order, which is random
 order in memory. Most of the time went into waiting for memory, so a better queue
 alone could not fix it. Lanes change the order of the work, not of the results,
 and give parallelism for free. The split is conservative: whatever cannot be shown
-to be independent stays in the main lane. *Cost:* about 600 lines; a main loop
-much faster than the elements pays for looking at the lanes (22 % in the worst case
-we built); a failed run leaves other parts slightly ahead; old snapshots no longer
-load. *Would change it:* scenarios of elements that only talk over links; they need
-a look-ahead from link delay, which lanes do not have.
+to be independent stays in the main lane. *Cost:* about 600 lines; a failed run
+leaves other parts slightly ahead; old snapshots no longer load. *Would change it:*
+a faster way to share one queue between cores.
+
+## 11. Lanes run ahead by the delay of their links
+
+Lanes that write to each other advance together by the shortest delay between them,
+then swap messages. Running ahead on a guess and rolling back would also work for
+links without delay, but needs saved state per event and a bound on memory.
+Simultaneous messages keep the order of one queue: it depends on the sender's number
+and its own count, both known in the sender's lane. The engine estimates at the start
+how many events fit into one delay, and keeps one queue below about 128, where lanes
+were slower in measurements. *Cost:* about 700 lines; up to a fifth slower on one
+thread just above that limit; one radio channel shared by all elements still means one
+core. *Would change it:* large worlds whose links have hardly any delay.

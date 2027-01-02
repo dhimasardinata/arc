@@ -65,12 +65,15 @@ def threaded(quick: bool) -> list[tuple[str, str]]:
         ("cohort", big),
         ("rooms", "10000"),
         ("plant", "100000"),
+        ("ring", big),
+        ("mesh", big),
+        ("hub", big),
     ]
 
 
 def cases(quick: bool) -> list[list[str]]:
     sizes = [1, 1000, 100000] if quick else [1, 100, 1000, 10000, 100000, 1000000]
-    out = [[name, str(n)] for name in ("timers", "cohort", "tanks", "plant") for n in sizes]
+    out = [[name, str(n)] for name in ("timers", "cohort", "tanks", "plant", "ring", "mesh", "hub") for n in sizes]
     out += [["rooms", str(n)] for n in sizes if n <= 100000]
     cores = os.cpu_count() or 1
     spread = [str(k) for k in (2, 4, 8, 16, 32, 64) if k <= cores]

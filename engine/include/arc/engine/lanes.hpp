@@ -8,6 +8,13 @@
 // states, or that write what the other reacts to, are joined. Whatever touches
 // the top level or an element chosen at run time belongs to the main lane, which
 // runs only while the side lanes wait.
+//
+// Messages between elements do not join them. One sent now arrives no sooner than
+// the shortest delay of its link, so all lanes may run that far before they
+// exchange what they sent. Messages that arrive at the same instant keep the
+// order in which one queue would handle them: that order depends on the number
+// of the sending element, so elements with equal numbers share a lane, and its
+// own count decides between messages of one sender.
 
 #include "arc/engine/program.hpp"
 #include "arc/engine/queue.hpp"
@@ -19,12 +26,31 @@ inline constexpr u32 lane_most = 256U;
 // look per window, which physics outweighs much sooner than plain handlers.
 inline constexpr u32 lane_atoms = 64U;
 inline constexpr u32 lane_islands = 8U;
+// Lanes that write to each other meet more often.
+inline constexpr u32 lane_linked = 8U;
+
+// A link that side lanes send over, and the smallest message on it in bits.
+struct Hop {
+    u32 link{};
+    double size{};
+    bool delay{};  // its latency never changes during a run
+    bool speed{};  // nor does its rate
+    bool even{};   // and both are the same for every element
+};
 
 struct Split {
+    Vec<Hop> hops{};       // none: lanes exchange nothing
+    u32 zero{};            // the lane that counts messages sent by number 0
+    bool clash{};          // messages between lanes would need an order that lanes cannot keep
     u32 lanes{1U};         // with the main lane, which is number 0
     Vec<u32> atom_at{};    // block -> its first atom
     Vec<u32> atom_lane{};  // atom -> lane
     Vec<u32> island_lane{};
+    Vec<u8> loose{};        // link -> any lane may count its arrivals
+    Vec<u8> calm_task{};    // 1: on the main lane, and no side lane can tell when
+    Vec<u8> calm_slot{};    // the same for writing a value of the top level
+    Vec<u8> calm_island{};  // and for moving physics
+    bool calm{};            // there is something of the kind
     Vec<u8> main_only{};    // task -> runs on the main lane for every element
     Vec<u32> group_at{};    // lane * blocks + block -> into `group` (CSR)
     Vec<u32> group{};       // elements, ascending
@@ -45,7 +71,7 @@ struct Split {
 
     [[nodiscard]] u64 bytes() const noexcept
     {
-        return 4U * (u64{atom_at.cap} + atom_lane.cap + island_lane.cap + group_at.cap + group.cap + widest.cap + gaze[0].cap + gaze[1].cap) + main_only.cap;
+        return 4U * (u64{atom_at.cap} + atom_lane.cap + island_lane.cap + group_at.cap + group.cap + widest.cap + gaze[0].cap + gaze[1].cap) + main_only.cap + loose.cap + calm_task.cap + calm_slot.cap + calm_island.cap + hops.cap * sizeof(Hop);
     }
 };
 
@@ -61,8 +87,12 @@ struct Splitter {
     Vec<u8> known{};  // per routine: whether it may run for any element
     Vec<u8> feels{};  // per slot of a layout: answer of felt()
     Vec<u8> tied{};
-    bool sends_main{};
+    Vec<u8> open{};  // per slot of a layout: read by what runs on side lanes
+    Vec<u32> guard_task{};
+    Vec<u8> deaf{};  // per task: as a handler of messages it needs the main lane
+    bool plain{};    // no messages between lanes
     bool sends_side{};
+    bool sends_many{};     // the main lane sends for elements of an array
     u32 steps{1U << 24U};  // bounds the walk in sees()
 
     [[nodiscard]] u32 root(u32 at) noexcept
@@ -263,6 +293,7 @@ struct Splitter {
                 return false;
             }
         }
+        bool leaves = false;
         for (u32 k = 0U; k < stat_count; ++k) {
             if (felt(block, link.off + k)) {
                 return false;
@@ -270,11 +301,18 @@ struct Splitter {
         }
         for (u32 k = 0U; k < plan.count; ++k) {
             const Target& target = plan.target[k];
-            if (target.block != block || target.index != none || felt(block, target.off) || (target.on != none && !local(p.tasks[target.on].body, true))) {
+            leaves = leaves || target.block != block || target.index != none;
+            if (p.blocks[target.block].count == 1U) {
+                // The top level may do anything with it, after everyone else.
+                if (plan.count != 1U) {
+                    return false;
+                }
+            } else if (felt(target.block, target.off) || (target.on != none && deaf[target.on] != 0U)) {
                 return false;
             }
         }
-        return true;
+        // Lanes run ahead by the delay, so there has to be one that is known.
+        return !leaves || (!plain && ((link.routine[link_latency] != none && still(link.routine[link_latency])) || (link.routine[link_rate] != none && plan.size != none && still(link.routine[link_rate]))));
     }
 
     [[nodiscard]] bool sends(const u32 routine) const noexcept
@@ -304,7 +342,7 @@ struct Splitter {
                         tie(t.block, p.links[plan.link].off + k);
                     }
                     for (u32 k = 0U; k < plan.count; ++k) {
-                        tie(t.block, plan.target[k].off);
+                        tie(plan.target[k].block, plan.target[k].off);
                     }
                 }
             }
@@ -313,6 +351,116 @@ struct Splitter {
         // are tied as well.
         if (t.body != none) {
             body(t.body);
+        }
+    }
+
+    // Whether a routine gives the same value all through a run, unless someone
+    // outside changes a parameter.
+    [[nodiscard]] bool still(const u32 routine) const noexcept
+    {
+        const Routine& r = p.routines[routine];
+        for (u32 i = 0U; i < r.count; ++i) {
+            const Ins& ins = p.code[r.start + i];
+            if (ins.op == Op::ld) {
+                const u32 block = block_of(ins.b);
+                if (p.home[ins.b] != none || stirs(block, (ins.b - p.blocks[block].base) % p.blocks[block].stride)) {
+                    return false;
+                }
+            } else if (ins.op == Op::ldr) {
+                if (stirs(r.block, ins.b)) {
+                    return false;
+                }
+            } else if (ins.op == Op::time || (ins.op >= Op::ldx && ins.op <= Op::ldsx) || ins.op >= Op::uniform) {
+                if (ins.op != Op::out) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool even(const u32 routine) const noexcept
+    {
+        for (u32 i = 0U; routine != none && i < p.routines[routine].count; ++i) {
+            const Op op = p.code[p.routines[routine].start + i].op;
+            if (op == Op::index || op == Op::ldr || op == Op::ldsr) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Lists the links that carry messages between lanes, and joins what decides
+    // the order of simultaneous arrivals.
+    void hops() noexcept
+    {
+        u32 top = none;  // the largest block whose elements send from side lanes
+        for (u32 i = 0U; i < p.tasks.len; ++i) {
+            const Task& t = p.tasks[i];
+            if (out.main_only[i] != 0U || t.body == none) {
+                continue;
+            }
+            const Routine& r = p.routines[t.body];
+            bool sent = false;
+            for (u32 at = 0U; at < r.count; ++at) {
+                const Ins& ins = p.code[r.start + at];
+                if (ins.op != Op::send) {
+                    continue;
+                }
+                sent = true;
+                const SendPlan& plan = p.sends[ins.b];
+                const LinkPlan& link = p.links[plan.link];
+                double size = 0.0;
+                u32 writers = 0U;
+                for (u32 k = 0U; plan.size != none && k < r.count; ++k) {
+                    const Ins& from = p.code[r.start + k];
+                    if (from.d == plan.size && from.op != Op::send && from.op != Op::st && from.op != Op::str && from.op != Op::jump && from.op != Op::skip) {
+                        ++writers;
+                        size = from.op == Op::num ? real(u64{from.b} | (u64{from.c} << 32U)) : 0.0;
+                    }
+                }
+                size = writers == 1U && size > 0.0 && finite(size) ? size : 0.0;
+                for (u32 k = 0U; k < plan.count; ++k) {
+                    if (plan.target[k].block != link.block || plan.target[k].index != none) {
+                        const u32 delay = link.routine[link_latency];
+                        const u32 speed = link.routine[link_rate];
+                        out.hops.push(Hop{.link = plan.link, .size = size, .delay = delay != none && still(delay), .speed = speed != none && still(speed), .even = even(delay) && even(speed)});
+                        break;
+                    }
+                }
+            }
+            if (!sent) {
+                continue;
+            }
+            if (top == none) {
+                top = t.block;
+            } else if (top != t.block) {
+                if (p.blocks[t.block].count > p.blocks[top].count) {
+                    for (u32 item = 0U; item < p.blocks[top].count; ++item) {
+                        unite(atom(top, item), atom(t.block, item));
+                    }
+                    top = t.block;
+                } else {
+                    for (u32 item = 0U; item < p.blocks[t.block].count; ++item) {
+                        unite(atom(top, item), atom(t.block, item));
+                    }
+                }
+            }
+        }
+        out.zero = top == none ? 0U : atom(top, 0U);
+        // Parts of one message that reach the main lane and others at once would
+        // have to mix what they note.
+        for (u32 i = 0U; i < p.tasks.len && !out.hops.empty(); ++i) {
+            const Task& t = p.tasks[i];
+            for (u32 at = 0U; out.main_only[i] == 0U && t.body != none && at < p.routines[t.body].count; ++at) {
+                const Ins& ins = p.code[p.routines[t.body].start + at];
+                for (u32 k = 0U; ins.op == Op::send && p.sends[ins.b].count > 1U && k < p.sends[ins.b].count; ++k) {
+                    const u32 block = p.sends[ins.b].target[k].block;
+                    for (u32 item = 0U; item < p.blocks[block].count && !out.clash; ++item) {
+                        out.clash = root(atom(block, item)) == 0U;
+                    }
+                }
+            }
         }
     }
 
@@ -354,7 +502,7 @@ struct Splitter {
             shape_at.push(shape);
             shape += block.stride;
         }
-        const u32 want = wish != 0U ? least(wish, lane_most) : least(lane_most, (atoms - 1U) / (p.islands() * 2U >= atoms ? lane_islands : lane_atoms));
+        u32 want = wish != 0U ? least(wish, lane_most) : least(lane_most, (atoms - 1U) / (p.islands() * 2U >= atoms ? lane_islands : lane_atoms));
         if (want < 2U || atoms < 3U) {
             return false;
         }
@@ -404,18 +552,31 @@ struct Splitter {
             }
             return local(t.body, true) && (t.job == Job::when || local(t.timer, true)) && local(t.phase, true);
         };
+        // Handlers may answer each other in circles: assume that all may stay, and
+        // drop those that may not until nothing changes.
+        deaf.resize(p.tasks.len, u8{0U});
+        for (bool again = true; again;) {
+            again = false;
+            for (u32 i = 0U; i < p.tasks.len; ++i) {
+                if (p.tasks[i].job == Job::on && deaf[i] == 0U && !inside(p.tasks[i])) {
+                    deaf[i] = 1U;
+                    again = true;
+                }
+            }
+        }
         for (const auto& t : p.tasks) {
             const bool stays = inside(t);
             out.main_only.push(stays ? 0U : 1U);
             if (sends(t.body)) {
-                (stays ? sends_side : sends_main) = true;
+                sends_side = sends_side || stays;
+                sends_many = sends_many || (!stays && p.blocks[t.block].count > 1U);
             }
         }
         for (u32 i = 0U; i < p.tasks.len; ++i) {
             const Task& t = p.tasks[i];
             // Messages sent at one instant arrive in the order they were sent.
-            // Only one lane may hand out that order.
-            if (sends_main && sends_side && sends(t.body)) {
+            // Only one lane may hand out that order to senders of one number.
+            if (sends_many && sends_side && sends(t.body)) {
                 out.main_only[i] = 1U;
             }
             // A fault's start books its end.
@@ -440,11 +601,21 @@ struct Splitter {
                 }
             }
         }
+        hops();
+        if (out.clash) {
+            return false;
+        }
         for (u32 i = 0U; i < p.islands() && !any; ++i) {
             any = root(island_atom[i]) != 0U;
         }
         if (!any) {
             return false;
+        }
+        if (wish == 0U && !out.hops.empty()) {
+            want = least(want, atoms / (lane_linked * (p.islands() * 2U >= atoms ? lane_islands : lane_atoms)));
+            if (want < 2U) {
+                return false;
+            }
         }
 
         // Fill lanes with whole groups in order of their first element.
@@ -473,6 +644,7 @@ struct Splitter {
             }
         }
         out.lanes = lane + 1U;
+        out.zero = out.atom_lane[out.zero];
         if (out.lanes < 3U) {
             return false;
         }
@@ -486,9 +658,189 @@ struct Splitter {
             }
             out.widest[to] = most(out.widest[to], width);
         }
+        quiet();
         groups();
         gazes();
         return true;
+    }
+
+    // Marks what a routine on a side lane reads.
+    void expose(const u32 routine) noexcept
+    {
+        if (routine == none) {
+            return;
+        }
+        const Routine& r = p.routines[routine];
+        for (u32 i = 0U; i < r.count; ++i) {
+            const Ins& ins = p.code[r.start + i];
+            if (ins.op == Op::ld || ins.op == Op::lds) {
+                const u32 block = block_of(ins.b);
+                open[shape_at[block] + (ins.b - p.blocks[block].base) % p.blocks[block].stride] = 1U;
+            } else if (ins.op == Op::ldr || ins.op == Op::ldsr) {
+                open[shape_at[r.block] + ins.b] = 1U;
+            } else if (ins.op == Op::ldx || ins.op == Op::ldsx) {
+                open[shape_at[ins.c] + ins.b] = 1U;
+            } else if (ins.op >= Op::call && ins.op <= Op::most && known[ins.b] != 3U) {
+                known[ins.b] = 3U;  // visited
+                expose(ins.b);
+            } else if (ins.op == Op::send) {
+                for (const u32 setting : p.links[p.sends[ins.b].link].routine) {
+                    expose(setting);
+                }
+            }
+        }
+    }
+
+    // Whether the main lane may run this while side lanes are ahead of it: it
+    // reads nothing that they change, and changes nothing that they read.
+    [[nodiscard]] bool calms(const u32 routine) const noexcept
+    {
+        if (routine == none) {
+            return true;
+        }
+        const Routine& r = p.routines[routine];
+        for (u32 i = 0U; i < r.count; ++i) {
+            const Ins& ins = p.code[r.start + i];
+            switch (ins.op) {
+                case Op::ld:
+                case Op::lds: {
+                    const u32 block = block_of(ins.b);
+                    if (p.home[ins.b] != none ? out.calm_island[p.home[ins.b]] == 0U : block != 0U && stirs(block, (ins.b - p.blocks[block].base) % p.blocks[block].stride)) {
+                        return false;
+                    }
+                    break;
+                }
+                case Op::ldr:
+                    if (r.block != 0U && stirs(r.block, ins.b)) {
+                        return false;
+                    }
+                    break;
+                case Op::ldx:
+                    if (stirs(ins.c, ins.b)) {
+                        return false;
+                    }
+                    break;
+                case Op::st:
+                    if (ins.b >= out.calm_slot.len || out.calm_slot[ins.b] == 0U) {
+                        return false;
+                    }
+                    break;
+                case Op::ldsr:
+                case Op::ldsx:
+                case Op::call:
+                case Op::sum:
+                case Op::mean:
+                case Op::least:
+                case Op::most:
+                case Op::str:
+                case Op::stx:
+                case Op::send:
+                case Op::need:
+                case Op::stop:
+                    return false;
+                default:
+                    break;
+            }
+        }
+        return true;
+    }
+
+    // Finds what the main lane may do on its own. Starts from everything and
+    // drops what fails until nothing changes.
+    void quiet() noexcept
+    {
+        open.resize(hot.len, u8{0U});
+        for (u32 i = 0U; i < p.tasks.len; ++i) {
+            const Task& t = p.tasks[i];
+            if (out.main_only[i] == 0U) {
+                expose(t.body);
+                expose(t.timer);
+                expose(t.phase);
+            }
+        }
+        for (const auto& cluster : p.clusters) {
+            if (p.blocks[cluster.block].count != 1U) {
+                expose(cluster.routine);
+                expose(cluster.slope);
+            }
+        }
+        out.loose.resize(p.links.len, u8{0U});
+        for (u32 i = 0U; i < p.links.len; ++i) {
+            const LinkPlan& link = p.links[i];
+            bool free = link.block != 0U && open[shape_at[link.block] + link.off + stat_arrived] == 0U;
+            for (u32 item = 0U; free && item < p.blocks[link.block].count; ++item) {
+                const u32 slot = p.blocks[link.block].base + item * p.blocks[link.block].stride + link.off + stat_arrived;
+                free = p.watch_at[slot] == p.watch_at[slot + 1U];
+            }
+            out.loose[i] = free ? 1U : 0U;
+        }
+        out.calm_slot.resize(p.blocks[0].stride, u8{1U});
+        out.calm_task.resize(p.tasks.len, u8{0U});
+        out.calm_island.resize(p.islands(), u8{0U});
+        guard_task.resize(p.guard_count, 0U);
+        for (u32 i = 0U; i < p.tasks.len; ++i) {
+            const Task& t = p.tasks[i];
+            out.calm_task[i] = t.block == 0U && t.job != Job::record ? 1U : 0U;
+            for (u32 item = 0U; t.job == Job::when && item < p.blocks[t.block].count; ++item) {
+                guard_task[t.guard + item] = i;
+            }
+        }
+        for (u32 i = 0U; i < p.islands(); ++i) {
+            out.calm_island[i] = out.island_lane[i] == 0U ? 1U : 0U;
+        }
+        const auto calm_reader = [&](const u32 reader) {
+            return (reader & guard_bit) != 0U ? out.calm_task[guard_task[reader & ~guard_bit]] != 0U : out.calm_island[reader] != 0U;
+        };
+        for (bool again = true; again;) {
+            again = false;
+            const auto keep = [&](u8& mark, const bool stays) {
+                if (mark != 0U && !stays) {
+                    mark = 0U;
+                    again = true;
+                }
+            };
+            for (u32 slot = 0U; slot < out.calm_slot.len; ++slot) {
+                bool stays = open[slot] == 0U && (p.home[slot] == none || out.calm_island[p.home[slot]] != 0U);
+                for (u32 i = p.watch_at[slot]; stays && i < p.watch_at[slot + 1U]; ++i) {
+                    stays = calm_reader(p.watchers[i]);
+                }
+                keep(out.calm_slot[slot], stays);
+            }
+            for (u32 i = 0U; i < p.islands(); ++i) {
+                bool stays = out.calm_island[i] != 0U;
+                for (u32 m = p.member_at[i]; stays && m < p.member_at[i + 1U]; ++m) {
+                    const Cluster& c = p.clusters[p.members[m].cluster];
+                    stays = c.block == 0U && calms(c.routine) && calms(c.slope);
+                    for (u32 k = 0U; stays && k < c.count; ++k) {
+                        stays = out.calm_slot[p.state_off[c.first + k]] != 0U;
+                    }
+                }
+                for (u32 k = p.island_guard_at[i]; stays && k < p.island_guard_at[i + 1U]; ++k) {
+                    stays = calm_reader(p.island_guards[k] | guard_bit);
+                }
+                keep(out.calm_island[i], stays);
+            }
+            for (u32 i = 0U; i < p.tasks.len; ++i) {
+                const Task& t = p.tasks[i];
+                if (out.calm_task[i] == 0U) {
+                    continue;
+                }
+                bool stays = calms(t.body) && calms(t.timer) && calms(t.phase);
+                if (t.job == Job::raise || t.job == Job::clear) {
+                    const u32 other = t.job == Job::raise ? i + 1U : i - 1U;
+                    stays = stays && out.calm_slot[t.off] != 0U && out.calm_task[other] != 0U;
+                }
+                keep(out.calm_task[i], stays);
+            }
+        }
+        for (const u8 mark : out.calm_task) {
+            out.calm = out.calm || mark != 0U;
+        }
+        for (const u8 mark : out.calm_island) {
+            out.calm = out.calm || mark != 0U;
+        }
+        // Reports to values that nobody reacts to.
+        out.calm = out.calm || !out.hops.empty();
     }
 
     void groups() noexcept

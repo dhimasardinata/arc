@@ -50,7 +50,8 @@ In order of value for effort.
 4. Run the digests on ARM and the page in Firefox and WebKit in CI.
 5. A model-checked specification of event ordering and link behaviour.
 6. Collisions and carrier sense for shared radio channels.
-7. Lanes for worlds whose parts only exchange messages: link delay as look-ahead.
+7. Lanes for worlds that share one radio channel, or whose link delay changes
+   during the run. Both use one core today.
 8. Calibration: one scenario fitted to measurements of a real device.
 
 ## Migration

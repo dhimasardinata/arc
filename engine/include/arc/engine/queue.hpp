@@ -41,7 +41,7 @@ inline constexpr u32 unit_limit = 0xfff00U;
 }
 
 // Implicit d-ary min-heap.
-template <u32 Ways>
+template <u32 Ways, bool (*Less)(const Event&, const Event&) noexcept = before>
 struct Heap {
     Vec<Event> items{};
 
@@ -58,13 +58,37 @@ struct Heap {
         items.clear();
     }
 
+    // The first entry before `cap` that `pick` chooses, or `cap`. Looks only at
+    // entries before the answer and their children.
+    template <typename Fn>
+    [[nodiscard]] Event first(const Event& cap, const Fn& pick) const noexcept
+    {
+        Event best = cap;
+        u32 open[Ways * 17U]{};
+        u32 count = items.len != 0U ? 1U : 0U;
+        while (count != 0U) {
+            const u32 at = open[--count];
+            if (!Less(items[at], best)) {
+                continue;
+            }
+            if (pick(items[at])) {
+                best = items[at];
+                continue;
+            }
+            for (u64 child = u64{at} * Ways + 1U; child <= u64{at} * Ways + Ways && child < items.len; ++child) {
+                open[count++] = static_cast<u32>(child);
+            }
+        }
+        return best;
+    }
+
     void push(const Event& event) noexcept
     {
         u32 at = items.push(event);
         const Event held = event;
         while (at != 0U) {
             const u32 up = (at - 1U) / Ways;
-            if (!before(held, items[up])) {
+            if (!Less(held, items[up])) {
                 break;
             }
             items[at] = items[up];
@@ -90,11 +114,11 @@ struct Heap {
             auto best = static_cast<u32>(first);
             const u32 last = static_cast<u32>(least<u64>(first + Ways, count));
             for (u32 child = best + 1U; child < last; ++child) {
-                if (before(items[child], items[best])) {
+                if (Less(items[child], items[best])) {
                     best = child;
                 }
             }
-            if (!before(items[best], held)) {
+            if (!Less(items[best], held)) {
                 break;
             }
             items[at] = items[best];

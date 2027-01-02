@@ -27,6 +27,11 @@ No ESP-IDF, no hardware, no network.
 - A side lane touches only what `Split` gives it. Builds with `ARC_ENGINE_CHECKED`
   (the sanitizer builds) panic otherwise. New kinds of reads or writes in the
   bytecode must be known to `lanes.hpp`.
+- Order at one instant is (time, rank, seq). Messages take `seq` from the lane that
+  owns the sender (`ticket()`), so that lanes and one queue agree. Anything new that can
+  happen twice at one instant needs such a number too.
+- The main lane may run an event while others are ahead only if `Splitter::quiet()` says
+  so. A new instruction is not quiet until shown to be.
 - Never state a speed without a run of `tools/engine-bench.py`.
 
 ## Next
