@@ -15,7 +15,10 @@
 namespace arc::engine {
 
 inline constexpr u32 lane_most = 256U;
-inline constexpr u32 lane_atoms = 16U;  // fewest worth a lane of their own
+// Fewest elements worth a lane: each lane costs a queue entry per cohort and a
+// look per window, which physics outweighs much sooner than plain handlers.
+inline constexpr u32 lane_atoms = 64U;
+inline constexpr u32 lane_islands = 8U;
 
 struct Split {
     u32 lanes{1U};         // with the main lane, which is number 0
@@ -351,7 +354,7 @@ struct Splitter {
             shape_at.push(shape);
             shape += block.stride;
         }
-        const u32 want = wish != 0U ? least(wish, lane_most) : least(lane_most, (atoms - 1U) / lane_atoms);
+        const u32 want = wish != 0U ? least(wish, lane_most) : least(lane_most, (atoms - 1U) / (p.islands() * 2U >= atoms ? lane_islands : lane_atoms));
         if (want < 2U || atoms < 3U) {
             return false;
         }

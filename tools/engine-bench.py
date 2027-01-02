@@ -7,7 +7,8 @@
   tools/engine.sh bench --quick         fewer sizes and repeats
 
 Cases run one after another, never in parallel, so they do not disturb each
-other. Each repeat is a new process. The table shows the median and the range.
+other. Each repeat is a new process, and repeats go round all cases in turn, so
+that a busy spell of the machine does not hit every sample of one case. The table shows the median and the range.
 
 The gate is exact for counts that do not depend on the machine (solver
 evaluations, allocations, bytes) and loose for time (--slack, default 1.5x).
@@ -97,9 +98,10 @@ def measure(repeats: int, quick: bool) -> dict:
     for name in ("arc-sim", "libarc.so", "arc.wasm"):
         if (OUT / name).exists():
             add(f"size/{name}", "bytes", (OUT / name).stat().st_size)
-    for case in cases(quick):
-        slow = case[-1] == "rk45"
-        for _ in range(1 if slow else repeats):
+    for turn in range(repeats):
+        for case in cases(quick):
+            if case[-1] == "rk45" and turn != 0:
+                continue
             for line in sh(str(OUT / "scale_bench"), *case).splitlines():
                 row = json.loads(line)
                 add(row["name"], row["unit"], row["value"])

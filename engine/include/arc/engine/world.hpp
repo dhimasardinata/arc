@@ -14,6 +14,12 @@
 #include "arc/engine/lanes.hpp"
 #include "arc/engine/queue.hpp"
 
+// Where the interpreter starts within a cache line changes its speed by up to a
+// third, and any edit elsewhere moves it. So it is pinned.
+#define ARC_ENGINE_HOT __attribute__((aligned(64), noinline))
+// Used from both kinds of lanes, which makes compilers stop inlining them.
+#define ARC_ENGINE_FLAT __attribute__((always_inline)) inline
+
 namespace arc::engine {
 
 enum class Status : u8 {
@@ -318,7 +324,7 @@ struct Lane {
         }
     }
 
-    void exec(const u32 routine, const u32 at, double* r) noexcept
+    ARC_ENGINE_HOT void exec(const u32 routine, const u32 at, double* r) noexcept
     {
         const Routine& job = p.routines[routine];
         const Block& block = p.blocks[job.block];
@@ -1064,7 +1070,7 @@ struct Lane {
 
     // ---- events ----------------------------------------------------------
 
-    void push(const Event& event) noexcept
+    ARC_ENGINE_FLAT void push(const Event& event) noexcept
     {
         const u32 size = oracle.scan ? scan.size() : heap.size();
         if (size + others.queue >= limits.queue) {
@@ -1228,7 +1234,7 @@ struct Lane {
         }
     }
 
-    void fire(const Event& event, const u32 at, const u32 element) noexcept
+    ARC_ENGINE_FLAT void fire(const Event& event, const u32 at, const u32 element) noexcept
     {
         const Task& job = p.tasks[at];
         ++core.events;
@@ -1344,7 +1350,7 @@ struct Lane {
     }
 
     // Runs one event that has left the queue.
-    void turn(const Event& event) noexcept
+    ARC_ENGINE_FLAT void turn(const Event& event) noexcept
     {
         core.now = event.time;
         core.begun = 1U;
@@ -1387,10 +1393,10 @@ struct Lane {
     }
 
     // On a side lane: runs everything before `bound`, or a slice of it.
-    void drive(const Event& bound) noexcept
+    void drive(const Event& bound, const bool probe) noexcept
     {
-        constexpr u64 most_events = 1U << 14U;
-        constexpr u64 most_work = 1U << 22U;
+        const u64 most_events = probe ? 1U << 6U : 1U << 14U;
+        const u64 most_work = probe ? 1U << 14U : 1U << 22U;
         more = false;
         while (core.failed == 0U && heap.size() != 0U && before(heap.top(), bound)) {
             if (core.events >= most_events || core.work >= most_work) {
@@ -1417,7 +1423,7 @@ struct Lane {
         }
     }
 
-    void dispatch(const Event& event, const u32 at, const u32 element) noexcept
+    ARC_ENGINE_FLAT void dispatch(const Event& event, const u32 at, const u32 element) noexcept
     {
         const Task& job = p.tasks[at];
         if (job.job == Job::record) {
@@ -1483,9 +1489,11 @@ struct World : Lane {
     Event bound{};
 
     // Below this many instructions a slice is not worth waking threads for.
-    static constexpr u64 worth = 1U << 16U;
+    static constexpr double worth = 4096.0;
     Heap<4> order{};
-    u64 last_work{};
+    double rate{-1.0};  // side lanes' instructions per nanosecond, none yet if negative
+    i64 reached{};      // end of the last window
+    bool probe{};
 
     explicit World(const Program& program, const u64 seed, const Limits& bounds = {}, const Oracle& slow = {}) noexcept
         : Lane(program, bounds, slow)
@@ -1705,15 +1713,21 @@ struct World : Lane {
         }
         bool sound = true;
         bool within = true;
+        // Spreading pays only for enough work. The last window tells how much to
+        // expect, and the very first one starts with a small piece to find out.
+        probe = rate < 0.0;
+        const double length = static_cast<double>(limit.time - reached) + 1.0;
+        const u64 begun = core.work;
+        bool wide = rate * length > worth;
         for (u32 count = active.len; count != 0U && within;) {
             for (u32 i = 0U; i < count; ++i) {
                 brief(sides[active[i]]);
             }
             const auto job = [](void* self, const u32 i) {
                 World& w = *static_cast<World*>(self);
-                w.sides[w.active[i]].drive(w.bound);
+                w.sides[w.active[i]].drive(w.bound, w.probe);
             };
-            spread(count, job, last_work > worth);
+            spread(count, job, wide);
             const u64 from = core.work;
             u32 kept = 0U;
             for (u32 i = 0U; i < count; ++i) {
@@ -1726,10 +1740,13 @@ struct World : Lane {
                     noted.push(active[i]);
                 }
             }
-            last_work = core.work - from;
+            wide = wide || probe || core.work - from > worth;
+            probe = false;
             count = kept;
             within = core.events <= limits.events && core.work <= limits.work;
         }
+        rate = static_cast<double>(core.work - begun) / length;
+        reached = limit.time;
         refresh_soon();
         if (!sound) {
             blame_side();
@@ -2196,6 +2213,8 @@ struct World : Lane {
         }
         stirred = true;
         thin = false;
+        rate = -1.0;
+        reached = core.now;
         refresh_soon();
         rows.clear();
         return true;
