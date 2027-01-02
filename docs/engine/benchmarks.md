@@ -41,13 +41,43 @@ What it costs, or does not help:
 
 - **Coupled worlds gain nothing.** If every element writes one shared variable,
   10,000 timers take 1.64 s against 1.75 s before, on one thread whatever you ask for.
-- **A main loop much faster than the elements pays for the lanes.** 10,000 timers of
-  1–2 s beside a 1 ms loop: 230 ms against 188 ms, 22 % slower (21 samples). This is the
-  worst case we found.
+- **A main loop much faster than the elements** paid for the lanes when this was
+  measured (22 % slower). That is solved, see the next section.
 - **Memory.** 58 bytes per timer instead of 54 at a million. Peak memory of a
   million-strong cohort rises from 34 to 50 MB, as elements are listed by lane.
 - **Small worlds** have a few hundred bytes more per lane: 97 against 53 bytes per
   element at a thousand timers.
+
+## Messages between lanes: before and after
+
+Elements that send to each other used to share one lane. Commit `5756dad` against
+`9fc36c0`, taking turns, seven samples each, in `messages-before-after.json`.
+Nanoseconds per event, median and range. Ring: to the next node. Mesh: to distant
+nodes. Hub: every tenth reading goes to the top level. Latency 20 ms at 9.6 kbps.
+
+| Workload | Before | Now, 1 thread | Now, 4 threads | Gain on 4 |
+| --- | ---: | ---: | ---: | --- |
+| Ring, 1,000,000 | 759 (720–908) | 629 (605–888) | 133 (116–174) | 5.7× |
+| Ring, 100,000 | 329 (300–419) | 292 (276–308) | 69 (59–80) | 4.8× |
+| Ring, 10,000 | 173 (169–291) | 175 (172–271) | 84 (77–87) | 2.0× |
+| Mesh, 1,000,000 | 788 (760–1,117) | 717 (642–761) | 162 (142–187) | 4.9× |
+| Mesh, 100,000 | 323 (309–554) | 324 (310–387) | 126 (119–131) | 2.6× |
+| Mesh, 10,000 | 187 (181–295) | 204 (192–214) | 124 (111–134) | 1.5× |
+| Hub, 1,000,000 | 827 (784–1,048) | 710 (679–1,122) | 133 (126–181) | 6.2× |
+| Hub, 100,000 | 319 (276–468) | 407 (248–631) | 82 (75–100) | 3.9× |
+| Hub, 10,000 | 159 (155–259) | 155 (148–262) | 168 (163–258) | **none** |
+| 1,000 of any | 122–144 | 128–152 | 128–149 | **none** |
+| 10,000 timers beside a 1 ms loop | 234 ms | 106 ms | not run | 2.2× on one |
+| The five scenarios, worlds without messages | | as before | as before | **none** |
+
+Gains above four come from better use of the cache, as above. The delay decides. With
+100,000 nodes, four threads give 3.9× at 100 ms, 1.8× at 10 ms, 1.4× at 3 ms
+and nothing at 1 ms or less, where the engine keeps one queue.
+
+What it costs: up to about 15 % on one thread a little above that limit (3 ms: 344
+against 302 ns), 9 % for the mesh of 10,000. These are close to the noise of the
+machine. A radio channel shared by all nodes, as in the IoT scenario, still takes one
+core.
 
 ## Against plain methods
 

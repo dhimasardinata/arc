@@ -88,6 +88,6 @@ links without delay, but needs saved state per event and a bound on memory.
 Simultaneous messages keep the order of one queue: it depends on the sender's number
 and its own count, both known in the sender's lane. The engine estimates at the start
 how many events fit into one delay, and keeps one queue below about 128, where lanes
-were slower in measurements. *Cost:* about 700 lines; up to a fifth slower on one
+were slower in measurements. *Cost:* about 800 lines; up to about 15 % slower on one
 thread just above that limit; one radio channel shared by all elements still means one
 core. *Would change it:* large worlds whose links have hardly any delay.

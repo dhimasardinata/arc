@@ -584,7 +584,7 @@ std::string invent_mail(const u64 seed)
     const char* const waits[] = {"1 s", "500 ms + 100 ms * mod(index, 4)", "exponential(1 s)", "2 s"};
     if (often(40U)) {
         s << "  link tell { rate 320 bps; latency 100 ms }\n  every 1 s { send tell 1 B { news = u } }\n"
-          << (often(50U) ? "  when tell.arrived > 4 { seen += 1 }\n" : "") << (often(50U) ? "  every 3 s { seen += tell.arrived / 10 }\n" : "");
+          << (often(50U) ? "  when tell.arrived > 4 { seen += 1 }\n" : "") << (often(50U) ? "  every 130 ms { seen = mod(seen + tell.arrived / 10, 10) }\n" : "");
         told = true;
     }
     s << "  every " << waits[pick(4U)] << (often(40U) ? " phase 100 ms * mod(index, 3)" : "") << " {\n    u = 1 + mod(u * 1.7 + index * 0.1, 1.5)\n";
